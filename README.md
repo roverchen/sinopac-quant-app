@@ -298,3 +298,25 @@ gcloud builds submit --config cloudbuild.yaml .
 ## ⚖️ 免責聲明 (Disclaimer)
 
 本系統僅供學術研究與模擬交易參考，不構成任何形式的投資建議。使用者在本系統內所進行的任何實盤下單行為，其後果由使用者自行承擔。
+
+---
+
+## 🔐 安全部署檢查清單 (Security Deployment)
+
+本 repo 為公開 repo，**所有密鑰只能放在環境變數 / Secret Manager，不可寫進程式碼**。部署前必須設定：
+
+| 環境變數 | 用途 | 未設定時 |
+| :--- | :--- | :--- |
+| `JWT_SECRET` | 簽發登入 token（至少 32 字元，務必用新產生的值） | 服務拒絕啟動 |
+| `ALLOWED_EMAILS` | 允許登入的 Google 帳號（逗號分隔） | 所有登入被拒絕 |
+| `ADMIN_EMAILS` | 可觸發自動交易/看診斷 log 的帳號（未設則等同 allowlist） | 使用 allowlist |
+| `WAKEUP_TOKEN` | 排程 wakeup 端點的共享密鑰（建議用 `X-Wakeup-Token` header） | wakeup 端點關閉 |
+| `CREDENTIALS_ENCRYPTION_KEY` | Fernet 金鑰，加密儲存的券商/MAX 憑證 | 明文儲存（log 會警告） |
+| `ALLOWED_ORIGINS` | CORS 允許來源（正式前端為同源，預設只含本機開發） | 本機開發來源 |
+
+產生密鑰範例：
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```

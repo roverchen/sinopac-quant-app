@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from api.routes.auth import get_current_user
+from api.services.security import resolve_target_user, is_admin
 from api.services.shioaji_service import ShioajiService, is_usd_denominated
 from api.services.reconciliation_service import reconciliation_service
 from api.services.storage_service import get_user_credentials, update_user_credentials, get_user_trade_logs
@@ -9,6 +10,13 @@ from pydantic import BaseModel
 from typing import Optional
 
 router = APIRouter(prefix="/trade", tags=["trade"])
+
+def _target_or_403(user_id, current_user):
+    """Own data or read-only system strategy accounts; never other users."""
+    target = resolve_target_user(user_id, current_user, list_strategy_account_ids())
+    if target is None:
+        raise HTTPException(status_code=403, detail="Cannot access another user's data")
+    return target
 
 class OrderRequest(BaseModel):
     symbol: str
@@ -38,7 +46,7 @@ async def toggle_auto_trade(enabled: bool, current_user: str = Depends(get_curre
 @router.get("/account")
 async def get_account_summary(user_id: Optional[str] = None, current_user: str = Depends(get_current_user)):
     """Get account summary and positions"""
-    target_user = user_id if user_id else current_user
+    target_user = _target_or_403(user_id, current_user)
     info = ShioajiService.get_account_info(target_user)
     if not info:
         return {"status": "disconnected", "message": "API Key not set or connection failed"}
@@ -54,7 +62,7 @@ async def get_account_summary(user_id: Optional[str] = None, current_user: str =
 @router.get("/pending")
 async def get_pending_orders(user_id: Optional[str] = None, current_user: str = Depends(get_current_user)):
     """Get pending orders"""
-    target_user = user_id if user_id else current_user
+    target_user = _target_or_403(user_id, current_user)
     logs = get_user_trade_logs(target_user)
     pending = [L for L in logs if L.get("entry_type") == "PENDING"]
     
@@ -70,7 +78,7 @@ async def get_pending_orders(user_id: Optional[str] = None, current_user: str = 
 @router.get("/history")
 async def get_trade_history(user_id: Optional[str] = None, current_user: str = Depends(get_current_user)):
     """Get trade history"""
-    target_user = user_id if user_id else current_user
+    target_user = _target_or_403(user_id, current_user)
     logs = get_user_trade_logs(target_user)
     history = [L for L in logs if L.get("entry_type") == "HISTORY" and (L.get("action") == "Sell" or L.get("status") == "CANCELLED")]
     
@@ -86,7 +94,7 @@ async def get_trade_history(user_id: Optional[str] = None, current_user: str = D
 @router.get("/summary")
 async def get_performance_summary(user_id: Optional[str] = None, current_user: str = Depends(get_current_user)):
     """Get portfolio performance summary (P/L) based on actual invested capital."""
-    target_user = user_id if user_id else current_user
+    target_user = _target_or_403(user_id, current_user)
     logs = get_user_trade_logs(target_user)
     positions = [L for L in logs if L.get("entry_type") == "POSITION"]
     history = [L for L in logs if L.get("entry_type") == "HISTORY"]
@@ -248,8 +256,8 @@ async def cancel_order(trade_id: str, current_user: str = Depends(get_current_us
         
         # Try user's own orders first
         success = engine.cancel_order(current_user, trade_id)
-        if not success:
-            # Also try system strategy accounts
+        if not success and is_admin(current_user):
+            # Admins may also cancel system strategy account orders
             for system_user in list_strategy_account_ids():
                 print(f"[TradeRoute] Order {trade_id} not found for {current_user}, checking {system_user}...")
                 success = engine.cancel_order(system_user, trade_id)

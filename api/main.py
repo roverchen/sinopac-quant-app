@@ -35,12 +35,13 @@ async def startup_event():
     robot.start()
     print("[Main] Background services started.")
 
+from api.config import ALLOWED_ORIGINS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 @app.get("/health")
@@ -56,13 +57,10 @@ app.include_router(diag.router, prefix="/api")
 async def global_exception_handler(request: Request, exc: Exception):
     error_trace = traceback.format_exc()
     print(f"CRITICAL ERROR: {str(exc)}\n{error_trace}")
+    # Traceback goes to server logs only, never to the client.
     return JSONResponse(
         status_code=500,
-        content={
-            "detail": str(exc),
-            "traceback": error_trace,
-            "path": request.url.path
-        }
+        content={"detail": "Internal server error", "path": request.url.path}
     )
 
 static_path = "static"

@@ -6,7 +6,8 @@ import time
 from datetime import datetime
 from typing import Dict, List, Optional
 from google.cloud import storage, firestore
-from api.config import PROJECT_ID, CACHE_DIR, SYNC_DIR
+from api.config import PROJECT_ID, CACHE_DIR, SYNC_DIR, CREDENTIALS_ENCRYPTION_KEY
+from api.services.security import SENSITIVE_CREDENTIAL_KEYS
 from api.services.strategy_accounts import list_strategy_account_ids
 
 # Ensure directories exist
@@ -37,7 +38,50 @@ def get_gcs():
             print(f"[Storage] GCS client failed: {e}")
     return _gcs
 
+
+# --- Credential encryption at rest ---
+# Sensitive values are Fernet-encrypted with a "enc:v1:" prefix when
+# CREDENTIALS_ENCRYPTION_KEY is set. Legacy plaintext values remain
+# readable and are re-encrypted on the next save. Without a key we
+# keep the old plaintext behaviour but warn loudly at import time.
+_ENC_PREFIX = "enc:v1:"
+_fernet = None
+if CREDENTIALS_ENCRYPTION_KEY:
+    try:
+        from cryptography.fernet import Fernet
+        _fernet = Fernet(CREDENTIALS_ENCRYPTION_KEY.encode())
+    except Exception as e:
+        raise RuntimeError(f"Invalid CREDENTIALS_ENCRYPTION_KEY: {e}")
+else:
+    print("[Storage] WARNING: CREDENTIALS_ENCRYPTION_KEY not set; "
+          "broker/MAX credentials will be stored in plaintext.")
+
+def _encrypt_credentials(creds):
+    if _fernet is None or not isinstance(creds, dict):
+        return creds
+    out = dict(creds)
+    for key in SENSITIVE_CREDENTIAL_KEYS:
+        value = out.get(key)
+        if value and isinstance(value, str) and not value.startswith(_ENC_PREFIX):
+            out[key] = _ENC_PREFIX + _fernet.encrypt(value.encode()).decode()
+    return out
+
+def _decrypt_credentials(creds):
+    if not isinstance(creds, dict):
+        return creds
+    out = dict(creds)
+    for key in SENSITIVE_CREDENTIAL_KEYS:
+        value = out.get(key)
+        if value and isinstance(value, str) and value.startswith(_ENC_PREFIX):
+            if _fernet is None:
+                raise RuntimeError(
+                    "Stored credentials are encrypted but "
+                    "CREDENTIALS_ENCRYPTION_KEY is not set.")
+            out[key] = _fernet.decrypt(value[len(_ENC_PREFIX):].encode()).decode()
+    return out
+
 def update_user_credentials(user_id, creds):
+    creds = _encrypt_credentials(creds)
     # Save credentials: Prioritize Firestore, fallback to local JSON
     db = get_db()
     if db:
@@ -81,7 +125,7 @@ def get_user_credentials(user_id):
                 except:
                     creds = {}
 
-    return creds if isinstance(creds, dict) else {}
+    return _decrypt_credentials(creds) if isinstance(creds, dict) else {}
 
 load_credentials = get_user_credentials
 save_credentials = update_user_credentials
