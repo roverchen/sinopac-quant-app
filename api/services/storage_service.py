@@ -520,7 +520,10 @@ def save_data_pool(market, data):
             db.collection("users").document("system_auto").collection("market_scans").document(market).set({
                 "results": plain_results,
                 "timestamp": datetime.now().isoformat(),
-                "market": market
+                "market": market,
+                # [fix] regime must survive instance restarts; without it the
+                # TW MA200 gate silently degrades to allow-all after reload.
+                "regime": data.get("regime"),
             })
             print(f"[Storage] Successfully saved {len(plain_results)} scan results to Firestore for {market}")
         except Exception as e:
@@ -585,7 +588,7 @@ def load_data_pool(market):
                 fs_ts = fs_data.get("timestamp")
                 
                 if not final_pool:
-                    final_pool = {"results": fs_results, "dfs": {}, "timestamp": fs_ts, "metadata": {"source": "firestore"}}
+                    final_pool = {"results": fs_results, "dfs": {}, "timestamp": fs_ts, "regime": fs_data.get("regime"), "metadata": {"source": "firestore"}}
                 else:
                     # Merge logic: if Firestore is newer than pickle, use Firestore results but KEEP pickle dfs
                     pickle_ts = final_pool.get("timestamp", "0")
@@ -593,6 +596,8 @@ def load_data_pool(market):
                         print(f"[Storage] {market} Firestore results are newer than local pickle. Merging.")
                         final_pool["results"] = fs_results
                         final_pool["timestamp"] = fs_ts
+                        if fs_data.get("regime") is not None:
+                            final_pool["regime"] = fs_data.get("regime")
                         final_pool["metadata"]["merged_from"] = "firestore"
         except Exception as e:
             print(f"[Storage] Firestore summary check failed: {e}")
