@@ -2,6 +2,13 @@
 
 ## Version 2.2 Series
 
+### v2.8.5 (2026-12-29)
+- **Strategy configuration from Eric/exit-grid backtests** (2y, costs included):
+  - [Backend] Rover TW entries disabled (PR #11): `system_auto` markets US+CRYPTO only; TW entries are Eric-only. Existing Rover TW positions remain exit-monitored. Eric (gate+regime) expectancy +4.47%/trade PF 2.36 DD -1.0% vs Rover TW +2.57%; original Eric without gates was -0.22%.
+  - [Backend] CRYPTO min_score 65 -> 75 (PR #12): expectancy +0.82% PF 1.12 at 65 vs +4.35% PF 1.72 win 39.8% at 75 (~1 trade/week).
+  - [Backend] Exit params (PR #13): TW TP +20 -> +25 (exp +4.47 -> +5.50%); US SL -7 -> -10 (exp +5.65 -> +8.17%, win 45.3 -> 58.5%, DD -3.6 -> -5.9%); CRYPTO unchanged +30/-10. Time stop and partial profit tested and rejected (lower expectancy in all markets).
+  - Final config: TW Eric gate65+MA200 TP+25/SL-5; US Rover gate65 TP+25/SL-10; CRYPTO Rover gate75 TP+30/SL-10 half size.
+
 ### v2.8.4 (2026-12-28/29)
 - **Security/ops**:
   - [Backend] Wakeup token is header-only (`X-Wakeup-Token`); query-string tokens removed after leaking into access logs twice. Scheduler updated accordingly, token rotated.
