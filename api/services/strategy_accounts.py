@@ -16,6 +16,15 @@ STRATEGY_ACCOUNTS = {
         "strategy_key": "eric",
         "label": "Eric Rules",
         "short_label": "Eric",
+        "markets": ["US", "CRYPTO"],
+        "mirror_followers": True,
+        "send_notifications": True,
+    },
+    "system_eric": {
+        "user_id": "system_eric",
+        "strategy_key": "eric",
+        "label": "Eric Rules",
+        "short_label": "Eric",
         "markets": ["TW"],
         "mirror_followers": False,
         "send_notifications": False,
@@ -35,9 +44,9 @@ STRATEGY_ACCOUNTS = {
 #   - regime_filter (index > MA200) helped TW only (combined TW expectancy
 #     +2.57, drawdown halved) and hurt US/CRYPTO, so it is TW-only.
 MARKET_PARAMS = {
-    "TW": {"tp_pct": 20.0, "sl_pct": -5.0, "sip_multiplier": 1.0, "min_score": 75.0,  # backtest 2026-12-29: exp +4.35%/trade PF 1.72 at >=75 vs +0.82% PF 1.12 at >=65 "regime_filter": True},
-    "US": {"tp_pct": 25.0, "sl_pct": -7.0, "sip_multiplier": 1.0, "min_score": 65.0, "regime_filter": False},
-    "CRYPTO": {"tp_pct": 30.0, "sl_pct": -10.0, "sip_multiplier": 0.5, "min_score": 65.0, "regime_filter": False},
+    "TW": {"tp_pct": 25.0, "sl_pct": -5.0, "sip_multiplier": 1.0, "min_score": 65.0, "regime_filter": True},
+    "US": {"tp_pct": 25.0, "sl_pct": -10.0, "sip_multiplier": 1.0, "min_score": 65.0, "regime_filter": False},
+    "CRYPTO": {"tp_pct": 30.0, "sl_pct": -10.0, "sip_multiplier": 0.5, "min_score": 75.0,  # backtest 2026-12-29: exp +4.35%/trade PF 1.72 at >=75 vs +0.82% PF 1.12 at >=65 "regime_filter": False},
 }
 
 
