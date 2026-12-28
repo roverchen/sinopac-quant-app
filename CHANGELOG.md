@@ -2,6 +2,14 @@
 
 ## Version 2.2 Series
 
+### v2.8.3 (2026-12-28)
+- **Strategy: entry gates from backtest** (2y, costs included):
+  - [Backend] Minimum score 65 in all markets; below-threshold days do not trade. Backtest expectancy/trade: TW +0.30%->+1.50%, US +4.40%->+5.65%, CRYPTO -0.23%->+0.74%.
+  - [Backend] TW-only regime filter: no TW entries while ^TWII is below MA200 (combined TW expectancy +2.57%, drawdown halved in backtest; filter hurt US/CRYPTO so not applied there).
+  - [Backend] Eric strategy no longer falls back to buying the top TW pick when filters match nothing.
+  - [Backend] Stablecoins excluded from the crypto candidate pool.
+  - [Backend] Market scan stores index regime (close vs MA200) in the data pool.
+
 ### v2.8.2 (2026-12-28)
 - **Reliability: P1 trading fixes**:
   - [Backend] Exit checks use a non-blocking re-entry lock; overlapping runs are skipped to prevent duplicate sells.
