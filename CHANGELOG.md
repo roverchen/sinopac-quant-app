@@ -2,6 +2,15 @@
 
 ## Version 2.2 Series
 
+### v2.8.1 (2026-12-28)
+- **Security: P0 hardening**:
+  - [Backend] Google login allowlist via `ALLOWED_EMAILS` (fail-closed, rechecked per request); admin-only auto-trade trigger and diagnostics via `ADMIN_EMAILS`.
+  - [Backend] Fixed IDOR: trade `user_id` limited to self or read-only system strategy accounts; cancelling system orders is admin-only.
+  - [Backend] Removed hardcoded JWT secret fallback; `JWT_SECRET` env (>=32 chars) is required or the service refuses to start.
+  - [Backend] `/auth/me` returns masked credentials; settings saves preserve stored secrets; optional Fernet encryption at rest via `CREDENTIALS_ENCRYPTION_KEY`.
+  - [Backend] Auth required for quant scan/results/history/trend; `/diag/wakeup` fail-closed without `WAKEUP_TOKEN` (header supported); CORS allowlist; no tracebacks to clients.
+  - [Repo] History rewritten to remove cache/ CSVs, shared_results pickles and web/node_modules (.git 369 MB -> 1.6 MB); all clones must re-clone.
+
 ### v2.8.0 (2026-07-31)
 - **Fix: Stop-Loss Slippage & Catastrophic Losses**:
   - [Backend] Reduced exit checks from every 5 minutes to every 1 minute in `AutoRobot`, cutting price slippage on fast-dropping positions (realized losses previously ran -5.4% to -9.6% vs the -5% SL).
