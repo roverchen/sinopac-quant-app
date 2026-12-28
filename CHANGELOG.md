@@ -2,6 +2,14 @@
 
 ## Version 2.2 Series
 
+### v2.8.4 (2026-12-28/29)
+- **Security/ops**:
+  - [Backend] Wakeup token is header-only (`X-Wakeup-Token`); query-string tokens removed after leaking into access logs twice. Scheduler updated accordingly, token rotated.
+  - [Backend] Read-only agent report API `GET /api/diag/agent-report` (`X-Agent-Token` / `AGENT_READ_TOKEN`, fail-closed): top candidates, entry-gate verdicts, regime, robot status, strategy positions.
+  - [Backend] Regime persistence fix: scan regime is stored in the Firestore scan doc and restored on pool load, so the TW MA200 gate no longer degrades to allow-all after instance restarts.
+  - [Deploy] `cloudbuild.yaml` pins `--max-instances=1`. Production auto-deploys via the existing Cloud Build trigger `deploy-quant-pro` on every push to main (project financial-products-489807); manual `gcloud builds submit` is fallback only.
+  - [Docs] README/strategy docs synced with production setup, env vars, entry gates and known issues.
+
 ### v2.8.3 (2026-12-28)
 - **Strategy: entry gates from backtest** (2y, costs included):
   - [Backend] Minimum score 65 in all markets; below-threshold days do not trade. Backtest expectancy/trade: TW +0.30%->+1.50%, US +4.40%->+5.65%, CRYPTO -0.23%->+0.74%.
@@ -70,13 +78,13 @@
   - [Maintenance] Forced-reset robot status to "Idle" to unblock systems stuck in perpetual scanning.
 
 ### v2.7.5 (2026-04-28)
-+- **Cloud Run & Stability Optimization**:
+- **Cloud Run & Stability Optimization**:
 +  - [Backend] Resolved `RuntimeError: asyncio.run() from running loop` by offloading `ensure_fresh_scans` to a dedicated thread in the `/diag/wakeup` endpoint.
 +  - [Backend] Implemented `AutoRobot` self-healing: automatically resets the robot status to "Idle" if stuck in a processing state for more than 30 minutes.
 +  - [API] Unified version reporting across all diagnostic and main endpoints.
 +
 +### v2.7.4 (2026-04-27)
-+- **Robust Full-Market Scanning (6,000+ Stocks)**:
+- **Robust Full-Market Scanning (6,000+ Stocks)**:
 +  - [Backend] Implemented persistent local backup lists in `api/data/` (JSON) to guarantee scanning breadth even during cloud network failures (SSL/404).
 +  - [Backend] Expanded scanning scope to ~6,000 stocks: TW (Listed/OTC/Emerging/ETF), US (S&P500/NASDAQ), and MAX Crypto.
 +  - [Backend] Increased partial save frequency from 500 to **100 stocks** to improve progress persistence in ephemeral environments.
@@ -153,7 +161,7 @@
 
 ### v2.6.1 (2026-03-28)
 - **Auto-Trade Recovery & Email Reversion**:
-  - [Backend] Reverted default email sender to `rover.k.chen@gmail.com` as requested.
+  - [Backend] Reverted default email sender to the owner address as requested.
   - [Backend] Fixed `AutoRobot` staleness bug: Added a 24-hour expiration check to `ensure_fresh_scans`.
   - [Backend] Prevented **Price Divergence Guard** from blocking trades due to 10-day-old stale scan data.
 
