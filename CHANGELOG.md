@@ -2,6 +2,15 @@
 
 ## Version 2.2 Series
 
+### v2.8.2 (2026-12-28)
+- **Reliability: P1 trading fixes**:
+  - [Backend] Exit checks use a non-blocking re-entry lock; overlapping runs are skipped to prevent duplicate sells.
+  - [Backend] Daily trade lock is released when a run ends without placing a trade (makeup can retry same day); lock errors now skip the trade instead of allowing duplicate execution.
+  - [Backend] Exit/mirror order results are checked; failures no longer send success notifications.
+  - [Backend] Shioaji mock clients are no longer cached; credential updates invalidate the cached client. CA certificate temp file is randomized and deleted after activation.
+  - [Backend] Manual orders validate qty/price > 0, action Buy/Sell only, and buy amount cap from `max_order_limit`.
+  - [Backend] Unified USD/TWD fallback via `USD_TWD_FALLBACK` env (default 32.0).
+
 ### v2.8.1 (2026-12-28)
 - **Security: P0 hardening**:
   - [Backend] Google login allowlist via `ALLOWED_EMAILS` (fail-closed, rechecked per request); admin-only auto-trade trigger and diagnostics via `ADMIN_EMAILS`.
