@@ -54,7 +54,7 @@
         - **CRYPTO**：TP 30% / SL -10%，且倉位僅 0.5x（崩盤風險高，半倉建倉降低曝險）。
     - **硬停損 (v2.8.0)**：任何持倉跌至 -50% 一律強制出場，杜絕災難性虧損長期掛帳（如 `alicetwd` -96.8%）。
     - **出場掃描頻率 (v2.8.0)**：每 1 分鐘執行一次（原 5 分鐘），降低快速下跌行情的停損滑價。
-    - **移動止盈 (Trailing Stop)**：優化固定 20% 停利限制，改採移動追蹤止盈機制（如自最高點回檔 10% 或跌破月線），讓強勢股利潤持續奔跑。
+    - **移動止盈 (Trailing Stop)**：尚未實作（2026-12-28 回測顯示 ATR 移動停損三市場全面劣於固定 TP/SL，不採用；如要重試需大幅放寬參數再測）。
 - **相對強度 (RS) 與選股權重**：
     - 所有選股評分應包含與大盤 (^TWII, ^GSPC, BTC) 的相對表現。
     - **牛市 Beta 調適**：在大盤極度強勢時（大盤均線多頭排列），提高選股權重中的權值股與指數型 ETF 比例，避免選股過度集中於抗漲中小型股。
@@ -76,5 +76,7 @@
     - Cloud Scheduler 應透過 `/api/diag/wakeup` 於外部喚醒服務，驅動補單與補掃描邏輯。
     - 若排程時間有延後（如 `06:15` / `14:15` / `23:20`），應由 `ensure_fresh_scans()` 負責補跑應執行的市場任務。
 - **部署習慣**：
-    - 主要部署目標為 Google Cloud Run。
-    - 實際部署可由 Cloud Build trigger 對 GitHub `main` push 自動觸發，不必假設每次都手動執行 `gcloud builds submit`。
+    - 正式環境：GCP `financial-products-489807`、Cloud Run `quant-pro`（asia-east1、max-instances=1）。
+    - Cloud Build trigger `deploy-quant-pro` 對 `main` push 自動部署（merge = 上線）；`gcloud builds submit` 僅為備援。
+    - Cloud Scheduler `quant-auto-crypto` 每日 23:20 以 `X-Wakeup-Token` header 呼叫 wakeup（query token 已移除，會外洩進 log）。
+- **進場門檻 (v2.8.3)**：三市場最低分數 65；台股另加 ^TWII > MA200 濾網；Eric 無 fallback；加密排除穩定幣。Regime 須持久化至 Firestore，避免重啟後濾網失效。

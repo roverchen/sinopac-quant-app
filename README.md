@@ -1,6 +1,6 @@
 # Sinopac Quant Pro (股市報明牌)
 
-[![Version](https://img.shields.io/badge/version-2.8.0-blue.svg)](CHANGELOG.md) [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/version-2.8.4-blue.svg)](CHANGELOG.md) [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)]()
 
 Sinopac Quant Pro 是一個強大的多市場資產篩選與自動化交易系統，支援 **台股 (TW)**、**美股 (US)** 以及 **加密貨幣 (Crypto)**。本系統結合了動態權重配置策略、技術面計分引擎與基本面濾網，為量化交易者提供從選股、分析到下單的一站式解決方案。
 
@@ -64,12 +64,22 @@ Sinopac Quant Pro 是一個強大的多市場資產篩選與自動化交易系�
 - **多重安全鎖**：內建單筆交易最高金額上限 (Max Order Limit)、安全宣告彈窗，以及嚴謹的自動停損/停利邏輯，嚴格控制下單風險。
 - **郵件自動通知**：當系統自動觸發買入與賣出動作時，將會即時發送 Email 至有開啟通知的使用者信箱。
 
-### 4. 深度優化與安全
+### 4. 進場門檻 (Entry Gates, v2.8.3 回測驅動)
+2026-12-28 兩年回測（含成本）顯示：基準策略每筆期望值 TW +0.30%（同期 0050 +87.2%）、US +4.40%、CRYPTO -0.23%；分數本身有鑑別力，問題在「每天被迫買第一名」。因此新增：
+- **最低分數 65**（三市場）：最高分候選低於 65 分當日不交易。
+- **台股大盤濾網**：^TWII 在 MA200 下方時不進場台股（回測顯示此濾網僅對台股有效，美股/加密不套用）。Regime 狀態隨掃描結果存入 Firestore，重啟後仍有效。
+- **Eric 策略取消 fallback**：篩不到符合條件的標的就空手，不再硬買第一名。
+- **加密貨幣排除穩定幣**（DAI/USDT/USDC 等不進候選池）。
+
+### 5. Agent 唯讀 API
+`GET /api/diag/agent-report?top=5`，以 `X-Agent-Token` header 認證（`AGENT_READ_TOKEN`，未設定時端點關閉）。回傳三市場 top 候選、entry gate 判定、regime、robot 狀態與系統帳戶持倉。唯讀：不能下單、改設定或讀憑證。
+
+### 6. 深度優化與安全
 - **Dashboard 載入優化**：透過平行加載機制與趨勢圖快取，首頁加載速度提升 300% 以上。
-- **憑證加密存儲**：所有 API Key、PFX 憑證均採加密處理，支援多人獨立帳戶環境。
+- **憑證加密存儲**：所有 API Key、PFX 憑證均採加密處理，單一使用者 allowlist 環境（見安全部署檢查清單）。
 - **快取備援機制**：實作雲端環境防封鎖保護、UARotation 以及海選快取共享機制。
 - **模擬績效校正**：US / Crypto 模擬成交與損益計算已納入 `USD/TWD` 換算與匯率快取，避免跨市場績效失真。
-- **高頻出場檢查**：自動交易出場條件固定以 5 分鐘頻率巡檢，提高風險控管即時性。
+- **高頻出場檢查**：自動交易出場條件固定以 1 分鐘頻率巡檢，提高風險控管即時性。
 - **行動端適應**：全站具備 RWD 響應式佈局，支援手機與平板流暢操作。
 
 ---
@@ -214,11 +224,18 @@ Sinopac Quant Pro 是一個強大的多市場資產篩選與自動化交易系�
    - 後端 API: `http://localhost:8001`
    - 前端 UI: `http://localhost:5173`
 
-### 雲端部署 (Docker)
-本專案支援 Docker 容器化部署，可直接發布至 Google Cloud Run：
+### 雲端部署 (Cloud Run，自動部署)
+正式環境：GCP 專案 `financial-products-489807`、Cloud Run 服務 `quant-pro`（asia-east1、2Gi/1CPU、**max-instances=1**）、網址 https://quant-pro-666086971776.asia-east1.run.app 。服務以 `--allow-unauthenticated` 部署，存取控制在應用層（Google 登入 allowlist + token 端點，見下方安全清單）。
+
+**Merge 到 `main` = 部署到正式站。** Cloud Build trigger `deploy-quant-pro`（2026-07 起存在）會在每次 push 到 `main` 時自動以 `cloudbuild.yaml` build 並部署。手動部署僅為備援：
+
 ```bash
-gcloud builds submit --config cloudbuild.yaml .
+gcloud builds submit --config cloudbuild.yaml --project=financial-products-489807 .
 ```
+
+排程：Cloud Scheduler `quant-auto-crypto` 每日 23:20 (Asia/Taipei) 以 `X-Wakeup-Token` header 呼叫 `GET /api/diag/wakeup`，驅動掃描與補單邏輯。Wakeup token **只接受 header**（query string token 會寫進 access log，已移除）。
+
+> 2026-12-28 repo 歷史已重寫（移除 cache/、shared_results_*.pkl、web/node_modules，.git 369MB → 1.6MB）。舊 clone 必須重新 clone，不可 pull。
 
 ---
 
@@ -281,11 +298,11 @@ gcloud builds submit --config cloudbuild.yaml .
   - *流動性過濾*：日成交值台股 > 10M TWD、加密貨幣 > 1M TWD。
   - *價格防護*：掃描價與下單執行價容許偏差最大 3%。
   - *數據錯誤防禦*：當 ROI 異常低於 -90% 時（通常為匯率或 API 錯誤），自動跳過出場以防恐慌拋售。
-  - *即時出場巡檢*：維持 5 分鐘一次的自動交易出場檢查。
+  - *即時出場巡檢*：維持 1 分鐘一次的自動交易出場檢查。
 - **海選範圍保底**：維護大於 500 檔的核心標的 JSON 保底名單，防範雲端環境 SSL/404 爬蟲失效。
 
 ### 5. 部署流程 (Deployment Workflow)
-- **GitHub 觸發與 Tag**：使用 `vX.Y.Z` 標籤觸發 CI/CD 部署，Commit `README.md` 與 `CHANGELOG.md` 必須在 Push Tag 之前。
+- **自動部署**：Cloud Build trigger `deploy-quant-pro` 在 push 到 `main` 時自動部署；merge 前確認變更，tag 僅作版本標記、不觸發部署。
 - **雲端部署**：以 GCP Cloud Run 為主。
 - **原子操作防併發**：自動交易等任務須透過 Firestore 分布式鎖（Distributed Lock）確保多實例併發時僅執行一次。
 
@@ -310,7 +327,11 @@ gcloud builds submit --config cloudbuild.yaml .
 | `JWT_SECRET` | 簽發登入 token（至少 32 字元，務必用新產生的值） | 服務拒絕啟動 |
 | `ALLOWED_EMAILS` | 允許登入的 Google 帳號（逗號分隔） | 所有登入被拒絕 |
 | `ADMIN_EMAILS` | 可觸發自動交易/看診斷 log 的帳號（未設則等同 allowlist） | 使用 allowlist |
-| `WAKEUP_TOKEN` | 排程 wakeup 端點的共享密鑰（建議用 `X-Wakeup-Token` header） | wakeup 端點關閉 |
+| `WAKEUP_TOKEN` | 排程 wakeup 端點的共享密鑰（**只接受 `X-Wakeup-Token` header**） | wakeup 端點關閉 |
+| `AGENT_READ_TOKEN` | Agent 唯讀報告 API 的 token（`X-Agent-Token` header） | agent-report 端點關閉 |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | 交易通知郵件 | 不寄通知 |
+| `RESTART_NOW` | 強制重啟旗標 | 無 |
+| `USD_TWD_FALLBACK` | 匯率抓取失敗時的 USD/TWD 備援值（預設 32.0） | 32.0 |
 | `CREDENTIALS_ENCRYPTION_KEY` | Fernet 金鑰，加密儲存的券商/MAX 憑證 | 明文儲存（log 會警告） |
 | `ALLOWED_ORIGINS` | CORS 允許來源（正式前端為同源，預設只含本機開發） | 本機開發來源 |
 
@@ -320,3 +341,11 @@ gcloud builds submit --config cloudbuild.yaml .
 python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
+
+---
+
+## ⚠️ 已知問題 (Known Issues, 2026-12-29)
+- 交易通知郵件寄送失敗中（SMTP 連線被關閉，2026-12-28 觀察到）。
+- 全市場掃描（台股約 1,351 檔）期間單一 instance 被佔滿，網站暫時無回應。
+- Yahoo Finance 偶有 rate limit，報價可能延遲或缺漏。
+- 歷史持倉含舊穩定幣部位（新候選池已排除穩定幣）。
