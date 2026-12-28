@@ -4,7 +4,10 @@ STRATEGY_ACCOUNTS = {
         "strategy_key": "rover",
         "label": "Rover Rules",
         "short_label": "Rover",
-        "markets": ["TW", "US", "CRYPTO"],
+        # TW removed 2026-12-29: Eric TW (gate+regime) expectancy +4.47%/trade
+        # vs Rover TW +2.57% in backtest; TW entries are Eric-only now.
+        # Exit checks still cover existing Rover TW positions.
+        "markets": ["US", "CRYPTO"],
         "mirror_followers": True,
         "send_notifications": True,
     },
