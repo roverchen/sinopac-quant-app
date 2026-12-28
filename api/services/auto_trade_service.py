@@ -184,12 +184,9 @@ class AutoRobot:
             ranked.sort(key=lambda item: item[0], reverse=True)
             return ranked[0][1]
 
-        # Fallback to best TW result if no candidate meets the stricter filters.
-        tw_results = [
-            r for r in results
-            if getattr(r, "market", r.get("market", "TW") if isinstance(r, dict) else "TW") == "TW"
-        ]
-        return tw_results[0] if tw_results else None
+        # [v2.8.3] No fallback: if nothing meets the filters, do not trade.
+        # Backtest showed forced daily buying destroys expectancy.
+        return None
 
     def _select_trade_candidate(self, strategy_key, market_type, results):
         if strategy_key == "eric":
@@ -325,6 +322,18 @@ class AutoRobot:
             score = getattr(candidate, "score", candidate.get("score", 0) if isinstance(candidate, dict) else 0)
             pullback_score = getattr(candidate, "pullback_score", candidate.get("pullback_score", 0) if isinstance(candidate, dict) else 0)
             value_score = getattr(candidate, "value_score", candidate.get("value_score", 0) if isinstance(candidate, dict) else 0)
+
+            # [v2.8.3] Entry gates: min score (all markets) + TW regime filter.
+            from api.services.strategy_accounts import passes_entry_gates
+            gate_ok, gate_reason = passes_entry_gates(
+                score, market_type, regime=(pool or {}).get("regime"))
+            if not gate_ok:
+                msg = f"Skipping {symbol}: {gate_reason}"
+                print(f"[AutoRobot] {msg}")
+                self._update_status("Idle", msg)
+                return
+            if "unavailable" in gate_reason:
+                print(f"[AutoRobot] Warning: {gate_reason} ({market_type})")
 
             log_msg = (
                 f"{strategy['short_label']} top candidate: {symbol} ({name}) "

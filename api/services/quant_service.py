@@ -205,6 +205,8 @@ def fetch_crypto_symbols():
             market_id = m['id'].lower()
             if market_id.endswith('twd') or market_id.endswith('usdt'):
                 base = m['base_unit'].lower()
+                if base in ("dai", "usdt", "usdc", "tusd", "usdp", "fdusd"):
+                    continue  # [v2.8.3] stablecoins are not investments
                 is_twd = market_id.endswith('twd')
                 
                 # Logic: If we haven't seen this coin, OR this is a TWD pair (overriding existing USDT)
@@ -619,7 +621,7 @@ async def run_market_scan(market_type: str, defense_weight: float = 0.5):
         index_df = None
         try:
             import yfinance as yf
-            index_df = yf.Ticker(index_symbol).history(period="1mo")
+            index_df = yf.Ticker(index_symbol).history(period="2y")  # [v2.8.3] need MA200 for regime filter
             print(f"[QuantService] Fetched index {index_symbol} for RS calculation.")
         except Exception as e:
             print(f"[QuantService] Failed to fetch index {index_symbol}: {e}")
@@ -673,7 +675,19 @@ async def run_market_scan(market_type: str, defense_weight: float = 0.5):
             await asyncio.sleep(0.02)
 
         results = sorted(results, key=lambda x: x.score, reverse=True)
-        data_pool = {"results": results, "dfs": all_dfs, "timestamp": datetime.now().isoformat()}
+        # [v2.8.3] Market regime for entry gate (TW: index vs MA200)
+        regime = None
+        try:
+            if index_df is not None and len(index_df) >= 200:
+                closes = index_df['Close'].dropna()
+                ma200 = float(closes.rolling(200).mean().iloc[-1])
+                last_close = float(closes.iloc[-1])
+                regime = {"index_symbol": index_symbol, "close": last_close,
+                          "ma200": ma200, "above_ma200": bool(last_close > ma200)}
+                print(f"[QuantService] Regime {index_symbol}: close={last_close:.1f} MA200={ma200:.1f} above={regime['above_ma200']}")
+        except Exception as e:
+            print(f"[QuantService] Regime calc failed: {e}")
+        data_pool = {"results": results, "dfs": all_dfs, "timestamp": datetime.now().isoformat(), "regime": regime}
         save_data_pool(market_type, data_pool)
         results_cache[market_type] = data_pool
 
