@@ -47,6 +47,11 @@ ADMIN_EMAILS = os.getenv("ADMIN_EMAILS", "")
 # Shared secret for the scheduler wakeup endpoint. Unset = endpoint closed.
 WAKEUP_TOKEN = os.getenv("WAKEUP_TOKEN", "")
 
+# Read-only token for the owner's agent to fetch scan results / robot
+# status (GET /api/diag/agent-report). Header only; unset = endpoint closed.
+# This token cannot trade, change settings, or read credentials.
+AGENT_READ_TOKEN = os.getenv("AGENT_READ_TOKEN", "")
+
 # Fernet key for encrypting stored broker/MAX credentials at rest.
 # Generate: python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # Unset = legacy plaintext storage with a startup warning (see storage_service).

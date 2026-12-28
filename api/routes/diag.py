@@ -5,7 +5,7 @@ import os
 from typing import List, Dict
 from datetime import datetime
 from api.routes.auth import get_current_user, require_admin
-from api.config import WAKEUP_TOKEN
+from api.config import WAKEUP_TOKEN, AGENT_READ_TOKEN
 
 router = APIRouter(prefix="/diag", tags=["diagnostics"])
 
@@ -98,3 +98,60 @@ async def wakeup(x_wakeup_token: str = Header(default="")):
         "timestamp": datetime.now().isoformat(),
         "message": "System wake-up successful. All scheduled tasks and makeup trades processed."
     }
+
+
+@router.get("/agent-report")
+async def agent_report(top: int = 5, x_agent_token: str = Header(default="")):
+    """Read-only report for the owner's agent: top candidates per market,
+    entry-gate verdicts, regime, robot status, strategy positions.
+    Auth: X-Agent-Token header vs AGENT_READ_TOKEN (fail closed)."""
+    if not AGENT_READ_TOKEN or not hmac.compare_digest(x_agent_token, AGENT_READ_TOKEN):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    top = max(1, min(top, 20))
+    from api.services.quant_service import get_cached_pool
+    from api.services.strategy_accounts import passes_entry_gates, get_market_params
+    from api.services.storage_service import get_robot_status, get_user_trade_logs
+
+    markets = {}
+    for market in ("TW", "US", "CRYPTO"):
+        pool = get_cached_pool(market) or {}
+        results = pool.get("results", []) or []
+        def field(r, k, default=None):
+            return r.get(k, default) if isinstance(r, dict) else getattr(r, k, default)
+        ranked = sorted(results, key=lambda r: field(r, "score", 0) or 0, reverse=True)
+        candidates = []
+        for r in ranked[:top]:
+            candidates.append({
+                "symbol": field(r, "symbol"), "name": field(r, "name"),
+                "score": field(r, "score"), "value_score": field(r, "value_score"),
+                "pullback_score": field(r, "pullback_score"), "rs_score": field(r, "rs_score"),
+                "price": field(r, "price"), "level": field(r, "level"),
+                "ma20_diff": field(r, "ma20_diff"), "macd_status": field(r, "macd_status"),
+                "suggestion": field(r, "suggestion"),
+            })
+        gate = None
+        if ranked:
+            ok, reason = passes_entry_gates(field(ranked[0], "score"), market, regime=pool.get("regime"))
+            gate = {"top_symbol": field(ranked[0], "symbol"), "ok": ok, "reason": reason}
+        markets[market] = {
+            "pool_timestamp": pool.get("timestamp"),
+            "regime": pool.get("regime"),
+            "min_score": get_market_params(market).get("min_score"),
+            "gate": gate,
+            "top_candidates": candidates,
+        }
+
+    positions = {}
+    for uid in ("system_auto", "system_eric"):
+        try:
+            logs = get_user_trade_logs(uid) or []
+            positions[uid] = [
+                {k: L.get(k) for k in ("symbol", "name", "qty", "buy_price", "price", "market", "date", "timestamp")}
+                for L in logs if isinstance(L, dict) and L.get("entry_type") == "POSITION"
+            ]
+        except Exception:
+            positions[uid] = []
+
+    return {"generated_at": datetime.now().isoformat(),
+            "robot_status": get_robot_status(),
+            "markets": markets, "positions": positions}
