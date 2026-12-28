@@ -25,6 +25,8 @@ steps:
       - '2Gi'
       - '--cpu'
       - '1'
+      - '--max-instances'
+      - '1'
 
   # 4. Clear historical local results on new deploy (v2.6.2+)
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
