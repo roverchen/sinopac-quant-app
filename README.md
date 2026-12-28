@@ -1,6 +1,6 @@
 # Sinopac Quant Pro (股市報明牌)
 
-[![Version](https://img.shields.io/badge/version-2.8.5-blue.svg)](CHANGELOG.md) [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/version-2.8.6-blue.svg)](CHANGELOG.md) [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)]()
 
 Sinopac Quant Pro 是一個強大的多市場資產篩選與自動化交易系統，支援 **台股 (TW)**、**美股 (US)** 以及 **加密貨幣 (Crypto)**。本系統結合了動態權重配置策略、技術面計分引擎與基本面濾網，為量化交易者提供從選股、分析到下單的一站式解決方案。
 
@@ -82,8 +82,18 @@ Sinopac Quant Pro 是一個強大的多市場資產篩選與自動化交易系�
 
 出場參數經 grid 回測調整：台股 TP +20→+25（期望值 +4.47→+5.50%）、美股 SL -7→-10（+5.65→+8.17%，勝率 45.3→58.5%，回撤 -3.6→-5.9%）；時間停損與分批停利經測試三市場皆降低期望值，不採用。
 
-### 5. Agent 唯讀 API
-`GET /api/diag/agent-report?top=5`，以 `X-Agent-Token` header 認證（`AGENT_READ_TOKEN`，未設定時端點關閉）。回傳三市場 top 候選、entry gate 判定、regime、robot 狀態與系統帳戶持倉。唯讀：不能下單、改設定或讀憑證。
+### 5. Agent 唯讀 API + MCP
+以 `X-Agent-Token` header 認證（`AGENT_READ_TOKEN`，未設定時端點關閉，fail-closed）。**唯讀：不能下單、觸發交易、改設定或讀憑證**，寫入操作不開放給 agent。
+
+| Endpoint | 說明 |
+|---|---|
+| `GET /api/diag/agent-report?top=5` | 三市場 top 候選、gate 判定、regime、robot 狀態、持倉 |
+| `GET /api/diag/agent/positions?account=all` | 持倉（`system_auto`/`system_eric`/`all`） |
+| `GET /api/diag/agent/trades?account=all&limit=50` | 近期交易紀錄（limit 1-200） |
+| `GET /api/diag/agent/params` | 分市場 TP/SL/min_score/regime 與策略帳戶 markets |
+| `GET /api/diag/agent/market/{TW\|US\|CRYPTO}?top=5` | 單一市場 pool/regime/gate/top 候選 |
+
+MCP server 在 `mcp/`（stdio，工具：`get_agent_report`、`get_positions`、`get_trades`、`get_strategy_params`、`get_market`），設定見 `mcp/README.md`。Token 只從環境變數讀取，不進 repo。
 
 ### 6. 深度優化與安全
 - **Dashboard 載入優化**：透過平行加載機制與趨勢圖快取，首頁加載速度提升 300% 以上。

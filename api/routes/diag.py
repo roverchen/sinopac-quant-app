@@ -100,58 +100,138 @@ async def wakeup(x_wakeup_token: str = Header(default="")):
     }
 
 
+# --- Read-only agent API -------------------------------------------------
+# Auth: X-Agent-Token header vs AGENT_READ_TOKEN, constant-time compare,
+# fail closed when unset. Read-only by construction: these handlers only
+# read scan pools, trade logs and static strategy params. There is no
+# order/trigger/config-mutation endpoint for agents, by design.
+
+AGENT_ACCOUNTS = ("system_auto", "system_eric")
+AGENT_MARKETS = ("TW", "US", "CRYPTO")
+
+
+def _require_agent_token(x_agent_token: str) -> None:
+    if not AGENT_READ_TOKEN or not hmac.compare_digest(x_agent_token or "", AGENT_READ_TOKEN):
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+
+def _field(r, k, default=None):
+    return r.get(k, default) if isinstance(r, dict) else getattr(r, k, default)
+
+
+def _market_view(market: str, top: int) -> dict:
+    from api.services.quant_service import get_cached_pool
+    from api.services.strategy_accounts import passes_entry_gates, get_market_params
+
+    pool = get_cached_pool(market) or {}
+    results = pool.get("results", []) or []
+    ranked = sorted(results, key=lambda r: _field(r, "score", 0) or 0, reverse=True)
+    candidates = [{
+        "symbol": _field(r, "symbol"), "name": _field(r, "name"),
+        "score": _field(r, "score"), "value_score": _field(r, "value_score"),
+        "pullback_score": _field(r, "pullback_score"), "rs_score": _field(r, "rs_score"),
+        "price": _field(r, "price"), "level": _field(r, "level"),
+        "ma20_diff": _field(r, "ma20_diff"), "macd_status": _field(r, "macd_status"),
+        "suggestion": _field(r, "suggestion"),
+    } for r in ranked[:top]]
+    gate = None
+    if ranked:
+        ok, reason = passes_entry_gates(_field(ranked[0], "score"), market, regime=pool.get("regime"))
+        gate = {"top_symbol": _field(ranked[0], "symbol"), "ok": ok, "reason": reason}
+    return {
+        "pool_timestamp": pool.get("timestamp"),
+        "regime": pool.get("regime"),
+        "min_score": get_market_params(market).get("min_score"),
+        "gate": gate,
+        "top_candidates": candidates,
+    }
+
+
+def _positions(uid: str) -> list:
+    from api.services.storage_service import get_user_trade_logs
+    try:
+        logs = get_user_trade_logs(uid) or []
+    except Exception:
+        return []
+    keys = ("symbol", "name", "qty", "buy_price", "price", "current_price",
+            "pnl", "pnl_percent", "market", "date", "timestamp", "status")
+    return [{k: L.get(k) for k in keys if k in L}
+            for L in logs if isinstance(L, dict) and L.get("entry_type") == "POSITION"]
+
+
+def _resolve_accounts(account: str) -> list:
+    account = (account or "all").strip().lower()
+    if account == "all":
+        return list(AGENT_ACCOUNTS)
+    if account in AGENT_ACCOUNTS:
+        return [account]
+    raise HTTPException(status_code=400, detail="account must be system_auto, system_eric or all")
+
+
 @router.get("/agent-report")
 async def agent_report(top: int = 5, x_agent_token: str = Header(default="")):
     """Read-only report for the owner's agent: top candidates per market,
-    entry-gate verdicts, regime, robot status, strategy positions.
-    Auth: X-Agent-Token header vs AGENT_READ_TOKEN (fail closed)."""
-    if not AGENT_READ_TOKEN or not hmac.compare_digest(x_agent_token, AGENT_READ_TOKEN):
-        raise HTTPException(status_code=401, detail="unauthorized")
+    entry-gate verdicts, regime, robot status, strategy positions."""
+    _require_agent_token(x_agent_token)
     top = max(1, min(top, 20))
-    from api.services.quant_service import get_cached_pool
-    from api.services.strategy_accounts import passes_entry_gates, get_market_params
-    from api.services.storage_service import get_robot_status, get_user_trade_logs
-
-    markets = {}
-    for market in ("TW", "US", "CRYPTO"):
-        pool = get_cached_pool(market) or {}
-        results = pool.get("results", []) or []
-        def field(r, k, default=None):
-            return r.get(k, default) if isinstance(r, dict) else getattr(r, k, default)
-        ranked = sorted(results, key=lambda r: field(r, "score", 0) or 0, reverse=True)
-        candidates = []
-        for r in ranked[:top]:
-            candidates.append({
-                "symbol": field(r, "symbol"), "name": field(r, "name"),
-                "score": field(r, "score"), "value_score": field(r, "value_score"),
-                "pullback_score": field(r, "pullback_score"), "rs_score": field(r, "rs_score"),
-                "price": field(r, "price"), "level": field(r, "level"),
-                "ma20_diff": field(r, "ma20_diff"), "macd_status": field(r, "macd_status"),
-                "suggestion": field(r, "suggestion"),
-            })
-        gate = None
-        if ranked:
-            ok, reason = passes_entry_gates(field(ranked[0], "score"), market, regime=pool.get("regime"))
-            gate = {"top_symbol": field(ranked[0], "symbol"), "ok": ok, "reason": reason}
-        markets[market] = {
-            "pool_timestamp": pool.get("timestamp"),
-            "regime": pool.get("regime"),
-            "min_score": get_market_params(market).get("min_score"),
-            "gate": gate,
-            "top_candidates": candidates,
-        }
-
-    positions = {}
-    for uid in ("system_auto", "system_eric"):
-        try:
-            logs = get_user_trade_logs(uid) or []
-            positions[uid] = [
-                {k: L.get(k) for k in ("symbol", "name", "qty", "buy_price", "price", "market", "date", "timestamp")}
-                for L in logs if isinstance(L, dict) and L.get("entry_type") == "POSITION"
-            ]
-        except Exception:
-            positions[uid] = []
-
+    from api.services.storage_service import get_robot_status
     return {"generated_at": datetime.now().isoformat(),
             "robot_status": get_robot_status(),
-            "markets": markets, "positions": positions}
+            "markets": {m: _market_view(m, top) for m in AGENT_MARKETS},
+            "positions": {uid: _positions(uid) for uid in AGENT_ACCOUNTS}}
+
+
+@router.get("/agent/positions")
+async def agent_positions(account: str = "all", x_agent_token: str = Header(default="")):
+    _require_agent_token(x_agent_token)
+    return {"generated_at": datetime.now().isoformat(),
+            "positions": {uid: _positions(uid) for uid in _resolve_accounts(account)}}
+
+
+@router.get("/agent/trades")
+async def agent_trades(account: str = "all", limit: int = 50,
+                       x_agent_token: str = Header(default="")):
+    _require_agent_token(x_agent_token)
+    limit = max(1, min(limit, 200))
+    from api.services.storage_service import get_user_trade_logs
+    # Whitelist fields: trade logs must never leak credentials/settings.
+    keys = ("trade_id", "entry_type", "status", "symbol", "name", "market",
+            "action", "side", "qty", "price", "buy_price", "sell_price",
+            "pnl", "pnl_percent", "date", "timestamp", "score", "reason")
+    trades = {}
+    for uid in _resolve_accounts(account):
+        try:
+            logs = get_user_trade_logs(uid) or []
+        except Exception:
+            logs = []
+        entries = [{k: L.get(k) for k in keys if k in L}
+                   for L in logs if isinstance(L, dict)]
+        entries.sort(key=lambda e: str(e.get("timestamp") or e.get("date") or ""), reverse=True)
+        trades[uid] = entries[:limit]
+    return {"generated_at": datetime.now().isoformat(), "trades": trades}
+
+
+@router.get("/agent/params")
+async def agent_params(x_agent_token: str = Header(default="")):
+    _require_agent_token(x_agent_token)
+    from api.services.strategy_accounts import MARKET_PARAMS, STRATEGY_ACCOUNTS
+    return {
+        "market_params": MARKET_PARAMS,
+        "strategy_accounts": {
+            uid: {"strategy_key": cfg.get("strategy_key"), "label": cfg.get("label"),
+                  "markets": cfg.get("markets", [])}
+            for uid, cfg in STRATEGY_ACCOUNTS.items()
+        },
+    }
+
+
+@router.get("/agent/market/{market}")
+async def agent_market(market: str, top: int = 5,
+                       x_agent_token: str = Header(default="")):
+    _require_agent_token(x_agent_token)
+    market = market.strip().upper()
+    if market not in AGENT_MARKETS:
+        raise HTTPException(status_code=400, detail="market must be TW, US or CRYPTO")
+    top = max(1, min(top, 20))
+    return {"generated_at": datetime.now().isoformat(), "market": market,
+            **_market_view(market, top)}

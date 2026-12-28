@@ -2,6 +2,13 @@
 
 ## Version 2.2 Series
 
+### v2.8.6 (2026-12-29)
+- **Read-only agent API expansion + MCP server**:
+  - [Backend] New agent endpoints (all `X-Agent-Token`, fail-closed, strictly read-only): `GET /api/diag/agent/positions`, `/agent/trades` (limit 1-200, field-whitelisted), `/agent/params`, `/agent/market/{market}`; existing `/agent-report` unchanged. No order/trigger/config-mutation surface for agents.
+  - [MCP] `mcp/server.py` (FastMCP, stdio): tools `get_agent_report`, `get_positions`, `get_trades`, `get_strategy_params`, `get_market`; reads `QUANT_PRO_BASE_URL`/`AGENT_READ_TOKEN` from env, never logs token. Setup in `mcp/README.md`.
+  - [Fix] `strategy_accounts.py` syntax error from PR #12 (inline comment swallowed the CRYPTO dict closing) and duplicate `system_eric` key removed; deploys since PR #12 may have failed startup, leaving the previous revision serving.
+  - [Tests] `tests/test_agent_api.py` (auth fail-closed, account resolution, params shape, read-only routes); stale CRYPTO threshold in entry-gate test updated to 75.
+
 ### v2.8.5 (2026-12-29)
 - **Strategy configuration from Eric/exit-grid backtests** (2y, costs included):
   - [Backend] Rover TW entries disabled (PR #11): `system_auto` markets US+CRYPTO only; TW entries are Eric-only. Existing Rover TW positions remain exit-monitored. Eric (gate+regime) expectancy +4.47%/trade PF 2.36 DD -1.0% vs Rover TW +2.57%; original Eric without gates was -0.22%.
