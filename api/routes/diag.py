@@ -71,16 +71,16 @@ async def trigger_auto_trade(market: str = "TW", strategy_user_id: str = "system
     }
 
 @router.get("/wakeup")
-async def wakeup(token: str = "", x_wakeup_token: str = Header(default="")):
+async def wakeup(x_wakeup_token: str = Header(default="")):
     """Daily scheduler wakeup endpoint.
     Runs the consolidated makeup logic once so the service can catch up all
     due strategy/market tasks before Cloud Run scales back down.
     """
     # Fail closed: without WAKEUP_TOKEN configured the endpoint is
     # closed, because it can trigger scans and makeup trades. Prefer
-    # the X-Wakeup-Token header; the query param remains for schedulers
-    # that cannot set headers (it lands in logs, so rotate if leaked).
-    supplied = x_wakeup_token or token
+    # the X-Wakeup-Token header only. Query-string tokens land in access
+    # logs and leaked twice (2026-12-28), so they are no longer accepted.
+    supplied = x_wakeup_token  # header only: query tokens leak into access logs
     if not WAKEUP_TOKEN or not hmac.compare_digest(supplied, WAKEUP_TOKEN):
         raise HTTPException(status_code=401, detail="unauthorized")
 
