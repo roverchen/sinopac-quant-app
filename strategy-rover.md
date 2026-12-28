@@ -49,8 +49,8 @@
     - **硬停損機制**：跌破月線 3% 或 MACD 動能急轉直下時，評分應立即扣除。
     - **避震停損 (Volatility Stop)**：逐步以波動度（如 1.5x ~ 2.0x ATR）取代固定 -5% 停損，避免中小型股震盪被無效洗出場。
     - **分市場 TP/SL (v2.8.0)**：出場閾值依市場獨立設定，並套用於 `AutoRobot` 的出場掃描：
-        - **TW**：TP 20% / SL -5%（勝率較低，嚴格停損抑制滑價）。
-        - **US**：TP 25% / SL -7%（主要獲利來源，放寬空間讓獲利單跑）。
+        - **TW**：TP 25% / SL -5%（2026-12-29 起 Rover 停用台股進場，台股由 Eric 專屬；此參數適用 Eric 與既有 Rover 台股持倉出場）。
+        - **US**：TP 25% / SL -10%（2026-12-29 grid 回測由 -7 放寬；主要獲利來源）。
         - **CRYPTO**：TP 30% / SL -10%，且倉位僅 0.5x（崩盤風險高，半倉建倉降低曝險）。
     - **硬停損 (v2.8.0)**：任何持倉跌至 -50% 一律強制出場，杜絕災難性虧損長期掛帳（如 `alicetwd` -96.8%）。
     - **出場掃描頻率 (v2.8.0)**：每 1 分鐘執行一次（原 5 分鐘），降低快速下跌行情的停損滑價。
@@ -79,4 +79,4 @@
     - 正式環境：GCP `financial-products-489807`、Cloud Run `quant-pro`（asia-east1、max-instances=1）。
     - Cloud Build trigger `deploy-quant-pro` 對 `main` push 自動部署（merge = 上線）；`gcloud builds submit` 僅為備援。
     - Cloud Scheduler `quant-auto-crypto` 每日 23:20 以 `X-Wakeup-Token` header 呼叫 wakeup（query token 已移除，會外洩進 log）。
-- **進場門檻 (v2.8.3)**：三市場最低分數 65；台股另加 ^TWII > MA200 濾網；Eric 無 fallback；加密排除穩定幣。Regime 須持久化至 Firestore，避免重啟後濾網失效。
+- **進場門檻 (v2.8.3/v2.8.5)**：TW/US 最低分數 65、CRYPTO 75；台股另加 ^TWII > MA200 濾網且僅 Eric 進場（Rover 台股停用，Eric 期望值 +4.47% vs Rover +2.57%）；Eric 無 fallback；加密排除穩定幣。時間停損/分批停利回測否決。Regime 須持久化至 Firestore，避免重啟後濾網失效。
