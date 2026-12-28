@@ -59,3 +59,6 @@ ALLOWED_ORIGINS = [
         "ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
     ).split(",") if o.strip()
 ]
+
+# Single USD/TWD fallback when live FX fetch fails (was 31.0/32.5 in places).
+USD_TWD_FALLBACK = float(os.getenv("USD_TWD_FALLBACK", "32.0"))

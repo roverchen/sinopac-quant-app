@@ -6,8 +6,9 @@ from api.services.reconciliation_service import reconciliation_service
 from api.services.storage_service import get_user_credentials, update_user_credentials, get_user_trade_logs
 from api.services.strategy_accounts import is_system_strategy_account, list_strategy_account_ids
 from api.services.quant_service import get_symbol_name
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
+from api.config import USD_TWD_FALLBACK
 
 router = APIRouter(prefix="/trade", tags=["trade"])
 
@@ -19,10 +20,10 @@ def _target_or_403(user_id, current_user):
     return target
 
 class OrderRequest(BaseModel):
-    symbol: str
-    qty: float
-    price: float
-    action: str = "Buy" # "Buy" or "Sell"
+    symbol: str = Field(min_length=1)
+    qty: float = Field(gt=0)
+    price: float = Field(gt=0)
+    action: Literal["Buy", "Sell"] = "Buy"
     is_simulation: bool = True
 
 @router.get("/status")
@@ -113,7 +114,7 @@ async def get_performance_summary(user_id: Optional[str] = None, current_user: s
         # [v2.7.8] Normalize price to TWD if the symbol is USD-denominated
         price = item.get('price', 0)
         if is_usd_denominated(item.get('symbol', ''), market):
-             price = price * 32.5
+             price = price * USD_TWD_FALLBACK
              
         buy_cost = (price * item.get('qty', 0)) - item.get('fee', 0) - item.get('tax', 0) - pnl
         
@@ -169,6 +170,15 @@ async def get_performance_summary(user_id: Optional[str] = None, current_user: s
 @router.post("/order")
 async def place_manual_order(order: OrderRequest, current_user: str = Depends(get_current_user)):
     """Place manual order"""
+    # Amount cap for buys, from the user's own settings.
+    if order.action == "Buy":
+        from api.services.storage_service import get_user_settings
+        max_limit = get_user_settings(current_user).get("max_order_limit", 50000.0)
+        if order.qty * order.price > max_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Order amount {order.qty * order.price:,.0f} exceeds max_order_limit {max_limit:,.0f}",
+            )
     try:
         from shioaji.constant import Action
         action = Action.Buy if order.action == "Buy" else Action.Sell
@@ -211,7 +221,7 @@ async def get_combined_balance(current_user: str = Depends(get_current_user)):
                 usdt = balances.get('usdt', {}).get('balance', 0.0)
                 
                 # Fetch real rate if possible
-                rate = 32.5
+                rate = USD_TWD_FALLBACK
                 try:
                     import yfinance as yf
                     rate_df = yf.Ticker("TWD=X").history(period="1d")
