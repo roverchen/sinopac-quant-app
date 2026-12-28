@@ -336,7 +336,8 @@ class MatchingEngine:
         if hasattr(self, '_rate_cache') and (now - self._rate_cache['ts'] < 600):
             return self._rate_cache['rate']
         
-        rate = 31.0 # Default fallback
+        from api.config import USD_TWD_FALLBACK
+        rate = USD_TWD_FALLBACK
         try:
             rate_df = yf.download("TWD=X", period="1d", interval="1m", progress=False)
             if not rate_df.empty:

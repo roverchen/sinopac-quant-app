@@ -96,6 +96,12 @@ def is_usd_denominated(symbol: str, market: str) -> bool:
 
 class ShioajiService:
     @classmethod
+    def invalidate_client(cls, email: str):
+        """Drop a cached client so updated credentials reconnect."""
+        with _shioaji_lock:
+            _shioaji_instances.pop(email, None)
+
+    @classmethod
     def get_api_client(cls, email: str):
         with _shioaji_lock:
             if email in _shioaji_instances:
@@ -106,15 +112,12 @@ class ShioajiService:
             print(f"[ShioajiService] Credentials found for {email}: {list(creds.keys())}")
 
             if not creds or 'shioaji_api_key' not in creds or not creds['shioaji_api_key']:
-                print(f"[ShioajiService] Missing API keys for {email}, using MockShioajiClient.")
-                mock_api = MockShioajiClient(user_id=email)
-                _shioaji_instances[email] = mock_api
-                return mock_api
+                print(f"[ShioajiService] Missing API keys for {email}, using MockShioajiClient (not cached).")
+                return MockShioajiClient(user_id=email)
 
             try:
                 import shioaji as sj
                 api = sj.Shioaji()
-                print(f"[ShioajiService] Logging in with API Key: {creds['shioaji_api_key'][:5]}...")
                 
                 # Preferred login with Person ID if available for real trading
                 login_kwargs = {
@@ -129,8 +132,9 @@ class ShioajiService:
                     try:
                         import base64
                         ca_content = base64.b64decode(creds['shioaji_ca_base64'])
-                        ca_path = f"/tmp/ca_{creds.get('shioaji_person_id', 'user')}.pfx"
-                        with open(ca_path, 'wb') as f:
+                        import tempfile, os as _os
+                        fd, ca_path = tempfile.mkstemp(prefix="ca_", suffix=".pfx")
+                        with _os.fdopen(fd, 'wb') as f:
                             f.write(ca_content)
                         
                         print(f"[ShioajiService] Activating CA for {email}...")
@@ -142,17 +146,21 @@ class ShioajiService:
                         print(f"[ShioajiService] CA Activation SUCCESS for {email}")
                     except Exception as ca_e:
                         print(f"[ShioajiService] CA Activation FAILED: {ca_e}")
+                    finally:
+                        try:
+                            import os as _os
+                            _os.unlink(ca_path)
+                        except Exception:
+                            pass
 
                 print(f"[ShioajiService] Login SUCCESS for {email}")
                 _shioaji_instances[email] = api
                 return api
             except Exception as e:
                 print(f"[ShioajiService] Login FAILED for {email}: {e}")
-                import traceback
-                traceback.print_exc()
-                mock_api = MockShioajiClient(user_id=email)
-                _shioaji_instances[email] = mock_api
-                return mock_api
+                # Do not cache the mock: fixing credentials must take
+                # effect without a restart.
+                return MockShioajiClient(user_id=email)
 
     @classmethod
     def place_order(cls, email: str, symbol: str, qty: float, price: float, action=None, is_simulation: bool = None, name: str = None):

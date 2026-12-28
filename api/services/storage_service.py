@@ -627,5 +627,24 @@ def acquire_daily_trade_lock(market: str, current_time: datetime, user_id: str =
         print(f"[Storage] Lock for {user_id}:{lock_id} is currently held by another instance. Skipping duplicate execution.")
         return False
     except Exception as e:
-        print(f"[Storage] Distributed lock acquisition error (allowing fallback execution): {e}")
+        # Fail closed: a lock error must not risk duplicate real trades.
+        # The makeup logic will retry on the next wakeup.
+        print(f"[Storage] Distributed lock acquisition error (skipping trade): {e}")
+        return False
+
+
+def release_daily_trade_lock(market: str, current_time: datetime, user_id: str = "system_auto") -> bool:
+    """Release a daily lock when a run ended without placing a trade,
+    so makeup logic can retry later the same day."""
+    db = get_db()
+    if not db:
         return True
+    date_str = current_time.strftime("%Y-%m-%d")
+    lock_id = f"{market}_{date_str}"
+    try:
+        db.collection("users").document(user_id).collection("locks").document(lock_id).delete()
+        print(f"[Storage] Released daily lock for {user_id}:{lock_id} (no trade placed)")
+        return True
+    except Exception as e:
+        print(f"[Storage] Daily lock release error for {user_id}:{lock_id}: {e}")
+        return False

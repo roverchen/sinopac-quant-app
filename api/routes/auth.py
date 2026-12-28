@@ -75,4 +75,9 @@ async def update_settings(update: UserSettingsUpdate, user_id: str = Depends(get
 async def update_credentials(update: UserCredentialsUpdate, user_id: str = Depends(get_current_user)):
     existing = load_credentials(user_id)
     save_credentials(user_id, merge_credentials(existing, update.creds))
+    try:
+        from api.services.shioaji_service import ShioajiService
+        ShioajiService.invalidate_client(user_id)
+    except Exception:
+        pass
     return {"status": "success", "message": "Credentials updated"}

@@ -21,6 +21,7 @@ class AutoRobot:
         self.thread = None
         self.running = False
         self._is_scanning = False  # [v2.7.6] Flag to prevent redundant concurrent scans
+        self._exit_check_lock = threading.Lock()  # prevent overlapping exit checks / duplicate sells
         self.daily_wakeup_time = "23:20"
 
     def start(self):
@@ -281,8 +282,9 @@ class AutoRobot:
 
         print(f"[AutoRobot] Running {strategy['short_label']} daily trade for {market_type}...")
 
-        from api.services.storage_service import acquire_daily_trade_lock, get_user_settings
-        if not acquire_daily_trade_lock(market_type, datetime.now(), user_id=strategy_user_id):
+        from api.services.storage_service import acquire_daily_trade_lock, release_daily_trade_lock, get_user_settings
+        lock_time = datetime.now()
+        if not acquire_daily_trade_lock(market_type, lock_time, user_id=strategy_user_id):
             print(
                 f"[AutoRobot] Skipping trade for {strategy_user_id}/{market_type} - "
                 "lock already held by another Cloud Run instance."
@@ -290,6 +292,7 @@ class AutoRobot:
             return
 
         self._update_status("Trading", f"Analyzing {market_type} for {strategy['short_label']} opportunities...")
+        trade_placed = False
         try:
             pool = get_cached_pool(market_type)
             if not pool or not pool.get("results"):
@@ -383,6 +386,7 @@ class AutoRobot:
             if isinstance(res, dict) and "error" in res:
                 self._update_status("Error", f"Order failed for {symbol}: {res['error']}")
                 return
+            trade_placed = True
 
             self._update_status(
                 "Idle",
@@ -401,6 +405,9 @@ class AutoRobot:
 
         except Exception as e:
             print(f"[AutoRobot] Trade Error for {strategy_user_id}/{market_type}: {e}")
+        finally:
+            if not trade_placed:
+                release_daily_trade_lock(market_type, lock_time, user_id=strategy_user_id)
 
     def _execute_mirror_buys(self, symbol, entry_price, market_type, name, value_score=0, pullback_score=0):
         """Execute mirror trades for all authorized followers based on their weights and balances."""
@@ -457,7 +464,7 @@ class AutoRobot:
                     order_price = entry_price / rate
 
                 print(f"[AutoRobot] Mirror trading for {uid}: {symbol} x {qty} (@{order_price} native)")
-                ShioajiService.place_order(
+                mirror_res = ShioajiService.place_order(
                     uid,
                     symbol,
                     qty,
@@ -466,11 +473,22 @@ class AutoRobot:
                     is_simulation=is_simulation,
                     name=name,
                 )
+                if isinstance(mirror_res, dict) and "error" in mirror_res:
+                    print(f"[AutoRobot] Mirror order failed for {uid}: {mirror_res['error']}")
             except Exception as e:
                 print(f"[AutoRobot] Failed to mirror trade for {uid}: {e}")
 
     def check_exits(self):
         """Check exits for system strategy accounts and all authorized followers."""
+        if not self._exit_check_lock.acquire(blocking=False):
+            print("[AutoRobot] Exit check already running; skipping overlapping run.")
+            return
+        try:
+            self._check_exits_locked()
+        finally:
+            self._exit_check_lock.release()
+
+    def _check_exits_locked(self):
         from api.services.storage_service import get_all_users_with_auto_trade, get_user_settings
 
         print("[AutoRobot] Running multi-user exit checks...")
@@ -506,7 +524,7 @@ class AutoRobot:
                 rate = engine._get_cached_exchange_rate()
                 order_price = pos["current_price"] / rate
 
-            ShioajiService.place_order(
+            exit_res = ShioajiService.place_order(
                 user_id,
                 pos["symbol"],
                 pos["qty"],
@@ -514,6 +532,9 @@ class AutoRobot:
                 action="Sell",
                 is_simulation=is_simulation,
             )
+            if isinstance(exit_res, dict) and "error" in exit_res:
+                print(f"[AutoRobot] Exit order FAILED for {user_id}/{pos['symbol']}: {exit_res['error']}")
+                return
 
             # [v2.7.2] Pass PnL metrics to notification
             strategy_ids = [s["user_id"] for s in list_strategy_accounts()]
