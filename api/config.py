@@ -25,6 +25,37 @@ CACHE_DIR = "/tmp/cache"
 SYNC_DIR = "/tmp/sync"
 
 # JWT Secret
-JWT_SECRET = os.getenv("JWT_SECRET", "super-secret-quant-pro")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 # 1 day
+
+# --- Security (fail closed) ---
+# JWT_SECRET must come from the environment / Secret Manager. The old
+# hardcoded fallback was publicly readable in this public repo, so any
+# token signed with it must be considered forgeable: set a NEW secret.
+JWT_SECRET = os.getenv("JWT_SECRET")
+if not JWT_SECRET or len(JWT_SECRET) < 32:
+    raise RuntimeError(
+        "JWT_SECRET env var is required (at least 32 chars). "
+        "Generate one with: python3 -c \"import secrets; print(secrets.token_urlsafe(48))\""
+    )
+
+# Comma-separated Google account emails allowed to log in / administer.
+# Unset ALLOWED_EMAILS denies every login (see api/services/security.py).
+ALLOWED_EMAILS = os.getenv("ALLOWED_EMAILS", "")
+ADMIN_EMAILS = os.getenv("ADMIN_EMAILS", "")
+
+# Shared secret for the scheduler wakeup endpoint. Unset = endpoint closed.
+WAKEUP_TOKEN = os.getenv("WAKEUP_TOKEN", "")
+
+# Fernet key for encrypting stored broker/MAX credentials at rest.
+# Generate: python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Unset = legacy plaintext storage with a startup warning (see storage_service).
+CREDENTIALS_ENCRYPTION_KEY = os.getenv("CREDENTIALS_ENCRYPTION_KEY", "")
+
+# Browser origins allowed by CORS. The production frontend is served
+# same-origin, so the default only covers local development.
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv(
+        "ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",") if o.strip()
+]

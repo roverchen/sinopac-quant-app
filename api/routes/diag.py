@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, HTTPException
+import hmac
 import logging
 import os
 from typing import List, Dict
 from datetime import datetime
-from api.routes.auth import get_current_user
+from api.routes.auth import get_current_user, require_admin
+from api.config import WAKEUP_TOKEN
 
 router = APIRouter(prefix="/diag", tags=["diagnostics"])
 
@@ -33,7 +35,7 @@ handler.setLevel(logging.WARNING)
 root_logger.addHandler(handler)
 
 @router.get("/logs")
-async def get_logs(current_user: str = Depends(get_current_user)):
+async def get_logs(current_user: str = Depends(require_admin)):
     from api.services.shioaji_service import shioaji_service
     acc_info = shioaji_service.get_account_info(current_user)
     
@@ -48,12 +50,12 @@ async def get_logs(current_user: str = Depends(get_current_user)):
     }
 
 @router.post("/clear")
-async def clear_logs(current_user: str = Depends(get_current_user)):
+async def clear_logs(current_user: str = Depends(require_admin)):
     log_buffer.clear()
     return {"status": "success"}
 
 @router.post("/trigger_auto_trade")
-async def trigger_auto_trade(market: str = "TW", strategy_user_id: str = "system_auto", current_user: str = Depends(get_current_user)):
+async def trigger_auto_trade(market: str = "TW", strategy_user_id: str = "system_auto", current_user: str = Depends(require_admin)):
     """Manually trigger the AutoRobot cycle for testing"""
     from api.services.auto_trade_service import robot
     import threading
@@ -69,16 +71,18 @@ async def trigger_auto_trade(market: str = "TW", strategy_user_id: str = "system
     }
 
 @router.get("/wakeup")
-async def wakeup(token: str = ""):
+async def wakeup(token: str = "", x_wakeup_token: str = Header(default="")):
     """Daily scheduler wakeup endpoint.
     Runs the consolidated makeup logic once so the service can catch up all
     due strategy/market tasks before Cloud Run scales back down.
     """
-    # Simple security token check to prevent unauthorized spamming of scans
-    # If not set in env, it's open for now (can be added later for security)
-    expected_token = os.getenv("WAKEUP_TOKEN", "")
-    if expected_token and token != expected_token:
-        return {"status": "unauthorized"}
+    # Fail closed: without WAKEUP_TOKEN configured the endpoint is
+    # closed, because it can trigger scans and makeup trades. Prefer
+    # the X-Wakeup-Token header; the query param remains for schedulers
+    # that cannot set headers (it lands in logs, so rotate if leaked).
+    supplied = x_wakeup_token or token
+    if not WAKEUP_TOKEN or not hmac.compare_digest(supplied, WAKEUP_TOKEN):
+        raise HTTPException(status_code=401, detail="unauthorized")
 
     from api.services.auto_trade_service import robot
     print(f"[Diag] Wakeup pulse received @ {datetime.now()}")

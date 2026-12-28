@@ -3,6 +3,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from api.models.schemas import AuthRequest, Token, UserCredentialsUpdate, UserSettingsUpdate
 from api.services.auth_service import create_access_token, decode_access_token
 from api.services.storage_service import load_credentials, save_credentials, get_user_settings, save_user_settings
+from api.services.security import is_allowed, is_admin, mask_credentials, merge_credentials
 from google.oauth2 import id_token
 from google.auth.transport import requests
 
@@ -15,7 +16,17 @@ async def get_current_user(auth: HTTPAuthorizationCredentials = Security(securit
     payload = decode_access_token(auth.credentials)
     if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    return payload.get("sub")
+    user_id = payload.get("sub")
+    # Re-check the allowlist on every request so removing an email from
+    # ALLOWED_EMAILS revokes access immediately, token expiry aside.
+    if not is_allowed(user_id):
+        raise HTTPException(status_code=403, detail="Account is not allowed")
+    return user_id
+
+async def require_admin(current_user: str = Depends(get_current_user)):
+    if not is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return current_user
 
 @router.post("/login", response_model=Token)
 async def login(request: AuthRequest):
@@ -27,8 +38,13 @@ async def login(request: AuthRequest):
         user_id = idinfo.get('email')
         if not user_id:
             raise ValueError("Token missing email field")
+        if not idinfo.get('email_verified'):
+            raise ValueError("Google email is not verified")
     except ValueError as e:
         raise HTTPException(status_code=401, detail=f"Google token verification failed: {e}")
+
+    if not is_allowed(user_id):
+        raise HTTPException(status_code=403, detail="Account is not allowed")
 
     # Initialize or load credentials
     stored_creds = load_credentials(user_id)
@@ -41,7 +57,10 @@ async def login(request: AuthRequest):
 @router.get("/me")
 async def get_me(user_id: str = Depends(get_current_user)):
     creds = load_credentials(user_id)
-    return {"user_id": user_id, "creds": creds}
+    # Never send stored secrets to the browser; the settings page only
+    # needs to know they are set (masked last-4), and merge_credentials
+    # keeps the real values when the masked form is saved back.
+    return {"user_id": user_id, "creds": mask_credentials(creds)}
 
 @router.get("/settings")
 async def get_settings(user_id: str = Depends(get_current_user)):
@@ -54,5 +73,6 @@ async def update_settings(update: UserSettingsUpdate, user_id: str = Depends(get
 
 @router.post("/credentials")
 async def update_credentials(update: UserCredentialsUpdate, user_id: str = Depends(get_current_user)):
-    save_credentials(user_id, update.creds)
+    existing = load_credentials(user_id)
+    save_credentials(user_id, merge_credentials(existing, update.creds))
     return {"status": "success", "message": "Credentials updated"}

@@ -12,14 +12,14 @@ from datetime import datetime
 router = APIRouter(prefix="/quant", tags=["quant"])
 
 @router.post("/scan")
-async def start_scan(request: ScanRequest, background_tasks: BackgroundTasks):
+async def start_scan(request: ScanRequest, background_tasks: BackgroundTasks, current_user: str = Depends(get_current_user)):
     if scan_status["status"] == "running":
         raise HTTPException(status_code=400, detail="Scan already in progress")
     background_tasks.add_task(run_market_scan, request.market_type, request.defense_weight)
     return {"message": "Scan started"}
 
 @router.get("/scan/progress", response_model=ScanProgressResponse)
-async def get_scan_progress():
+async def get_scan_progress(current_user: str = Depends(get_current_user)):
     return ScanProgressResponse(**scan_status)
 
 @router.post("/analyze", response_model=AnalysisResponse)
@@ -141,7 +141,8 @@ async def get_market_results(
     page: int = 1,
     page_size: int = 20,
     query: str = "",
-    defense_weight: float = None
+    defense_weight: float = None,
+    current_user: str = Depends(get_current_user)
 ):
     pool = get_cached_pool(market_type)
     if not pool:
@@ -247,7 +248,7 @@ async def remove_from_watchlist_api(symbol: str, market_type: str = "TW", curren
     return {"status": "success", "watchlist": [s.split(":", 1)[1] for s in watchlist if s.startswith(f"{market_type}:")]}
 
 @router.get("/history")
-async def get_symbol_history(symbol: str, market_type: str = "TW"):
+async def get_symbol_history(symbol: str, market_type: str = "TW", current_user: str = Depends(get_current_user)):
     from api.services.quant_service import get_yahoo_ticker, fetch_stock_data
     from fastapi import HTTPException
     ticker_str = get_yahoo_ticker(symbol, market_type)
@@ -266,11 +267,13 @@ async def get_symbol_history(symbol: str, market_type: str = "TW"):
                 "volume": int(row['Volume'])
             })
         return history
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[History] Error fetching {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to fetch history")
 @router.get("/trend")
-async def get_market_trend(market_type: str = "TW", days: int = 7):
+async def get_market_trend(market_type: str = "TW", days: int = 7, current_user: str = Depends(get_current_user)):
     """
     Fetch market index vs selection pool performance for dashboard trend chart.
     Selection Pool performance is the average normalized price of the TOP 5 stocks from latest scan.
