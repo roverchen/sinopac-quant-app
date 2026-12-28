@@ -17,7 +17,7 @@ pyvenv.cfg
 secrets.toml
 *.pfx
 shioaji.log
-# cache/
+cache/
 watchlist.json
 
 # Streamlit
@@ -31,3 +31,6 @@ web/node_modules/
 web/dist/
 web/.vite/
 credentials.json
+
+# Scan result caches
+shared_results_*.pkl
