@@ -2,6 +2,9 @@
 
 ## Version 2.2 Series
 
+### v2.8.7 (2026-12-30)
+- [Fix] Wakeup scans stale pools before makeup trades: pool-age threshold 24h -> 20h via pure `pool_needs_scan()`. Prod 2026-12-29: previous night's pool was 23h51m old at 23:20 wakeup, old >24h check skipped the scan, trades used day-old candidates and regime stayed null. Scan failure logs and continues with existing pool. Tests: `tests/test_pool_freshness.py`.
+
 ### v2.8.6 (2026-12-29)
 - **Read-only agent API expansion + MCP server**:
   - [Backend] New agent endpoints (all `X-Agent-Token`, fail-closed, strictly read-only): `GET /api/diag/agent/positions`, `/agent/trades` (limit 1-200, field-whitelisted), `/agent/params`, `/agent/market/{market}`; existing `/agent-report` unchanged. No order/trigger/config-mutation surface for agents.
