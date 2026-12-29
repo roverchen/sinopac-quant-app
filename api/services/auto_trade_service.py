@@ -14,6 +14,29 @@ from api.services.strategy_accounts import (
     supports_market,
 )
 
+POOL_MAX_AGE_HOURS = 20
+
+
+def pool_needs_scan(pool, now, max_age_hours=POOL_MAX_AGE_HOURS):
+    """True when a market pool is missing/empty or older than max_age_hours.
+
+    Wakeup runs 23:20 daily; the previous night's pool is ~24h old then.
+    The old >24h stale check missed it by minutes (prod 2026-12-29: pool
+    23:29 previous night, wakeup 23:20, no scan, regime stayed null), so
+    makeup trades used day-old candidates. 20h makes wakeup scan first.
+    """
+    if not pool or not pool.get("results"):
+        return True
+    ts = pool.get("timestamp")
+    if not ts:
+        return True
+    try:
+        pool_ts = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except Exception:
+        return True
+    age = (now - pool_ts.replace(tzinfo=None)).total_seconds()
+    return age > max_age_hours * 3600
+
 
 class AutoRobot:
     def __init__(self):
@@ -214,30 +237,18 @@ class AutoRobot:
 
             for market_type, scheduled_time_str in schedule_times.items():
                 pool = get_cached_pool(market_type)
-                is_missing = not pool or not pool.get("results")
-                is_stale = False
-
-                if pool and pool.get("timestamp"):
-                    try:
-                        pool_ts = datetime.fromisoformat(pool["timestamp"].replace("Z", "+00:00"))
-                        if (now - pool_ts.replace(tzinfo=None)).total_seconds() > 86400:
-                            is_stale = True
-                    except Exception:
-                        is_stale = True
-
-                if is_missing or is_stale:
-                    reason = "Missing data" if is_missing else "Stale data (>24h)"
-                    print(f"[AutoRobot] {reason} for {market_type}, triggering auto-scan...")
+                if pool_needs_scan(pool, now):
+                    reason = "Missing data" if not pool or not pool.get("results") else f"Stale data (>{POOL_MAX_AGE_HOURS}h)"
+                    print(f"[AutoRobot] {reason} for {market_type}, triggering auto-scan before trades...")
                     self._update_status("Scanning", f"Performing {reason} scan for {market_type}...")
-                    
-                    # [v2.7.5] Use safe runner to avoid "asyncio.run() from running loop" errors
-                    task = self._run_coroutine(run_market_scan(market_type))
-                    # If it's a task (async context), we should wait for it if possible, 
-                    # but here we are in a sync function often called via wakeup.
-                    if isinstance(task, asyncio.Task):
-                        # This is tricky in a sync method. For now, we'll block if we can 
-                        # but ensure_fresh_scans is often called in a thread.
-                        pass 
+                    try:
+                        # Sync context (wakeup thread): _run_coroutine blocks
+                        # until the scan finishes, so trades below see the
+                        # fresh pool incl. regime. On failure, log and trade
+                        # on the existing pool rather than skipping the day.
+                        self._run_coroutine(run_market_scan(market_type))
+                    except Exception as e:
+                        print(f"[AutoRobot] Scan failed for {market_type}, continuing with existing pool: {e}")
 
                 h, mn = map(int, scheduled_time_str.split(":"))
                 target_today = now.replace(hour=h, minute=mn, second=0, microsecond=0)
