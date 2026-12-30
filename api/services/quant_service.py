@@ -6,8 +6,9 @@ import re
 import requests
 import asyncio
 import threading
+import time
 from max_api import MaxExchangeAPI
-from api.services.storage_service import save_data_pool, load_data_pool
+from api.services.storage_service import save_data_pool, load_data_pool, save_scan_status, get_scan_status
 from api.models.schemas import AnalysisResult
 
 # [v2.7.4] Data directory for backup symbol lists
@@ -598,9 +599,49 @@ def analyze_stock(df, code, name, defense_weight=0.5, market_type='TW', skip_ind
         "rs_score": round(sanitize(rs_score), 1), "opening_strength": round(sanitize(opening_strength), 4)
     }
 
-async def run_market_scan(market_type: str, defense_weight: float = 0.5):
+def _compute_regime(index_symbol, index_df):
+    try:
+        if index_df is not None and len(index_df) >= 200:
+            closes = index_df['Close'].dropna()
+            ma200 = float(closes.rolling(200).mean().iloc[-1])
+            last_close = float(closes.iloc[-1])
+            regime = {"index_symbol": index_symbol, "close": last_close,
+                      "ma200": ma200, "above_ma200": bool(last_close > ma200)}
+            print(f"[QuantService] Regime {index_symbol}: close={last_close:.1f} MA200={ma200:.1f} above={regime['above_ma200']}")
+            return regime
+    except Exception as e:
+        print(f"[QuantService] Regime calc failed: {e}")
+    return None
+
+def _record_scan(market_type, trigger, started_at, started_mono, status,
+                 result_count=None, error=None):
+    prev = {}
+    try:
+        prev = get_scan_status().get(market_type) or {}
+    except Exception:
+        pass
+    now = datetime.now()
+    record = {
+        "status": status,
+        "trigger": trigger,
+        "last_attempt_at": started_at.isoformat(),
+        "last_success_at": now.isoformat() if status == "success" else prev.get("last_success_at"),
+        "duration_seconds": round(time.monotonic() - started_mono, 1),
+        "result_count": result_count,
+        "error_type": type(error).__name__ if error else None,
+        "error_message": str(error)[:300] if error else None,
+    }
+    try:
+        save_scan_status(market_type, record)
+    except Exception as e:
+        print(f"[QuantService] Failed to record scan status: {e}")
+    return record
+
+async def run_market_scan(market_type: str, defense_weight: float = 0.5, trigger: str = "manual"):
     """Background task to scan market and save results pool"""
 
+    started_at = datetime.now()
+    started_mono = time.monotonic()
     try:
         from api.services.data_fetcher import fetch_batch_data
         print(f"[QuantService] Starting {market_type} market scan (Defense Weight: {defense_weight})...")
@@ -637,6 +678,7 @@ async def run_market_scan(market_type: str, defense_weight: float = 0.5):
             except Exception as e:
                 print(f"[QuantService] Failed to fetch TWD rate: {e}")
 
+        regime = _compute_regime(index_symbol, index_df)
         chunk_size = 30 # Smaller batches for more frequent updates
         results = []
         all_dfs = {}
@@ -668,26 +710,16 @@ async def run_market_scan(market_type: str, defense_weight: float = 0.5):
                 print(f"[QuantService] Syncing results to GCS/Firestore ({len(results)} stocks)...")
                 # Ensure results are sorted by score before partial save
                 sorted_partial = sorted(results, key=lambda x: x.score, reverse=True)
-                partial_pool = {"results": sorted_partial, "dfs": all_dfs, "timestamp": datetime.now().isoformat(), "is_partial": True}
+                partial_pool = {"results": sorted_partial, "dfs": all_dfs, "timestamp": datetime.now().isoformat(), "is_partial": True, "regime": regime}
                 save_data_pool(market_type, partial_pool)
                 results_cache[market_type] = partial_pool
                 
             await asyncio.sleep(0.02)
 
         results = sorted(results, key=lambda x: x.score, reverse=True)
-        # [v2.8.3] Market regime for entry gate (TW: index vs MA200)
-        regime = None
-        try:
-            if index_df is not None and len(index_df) >= 200:
-                closes = index_df['Close'].dropna()
-                ma200 = float(closes.rolling(200).mean().iloc[-1])
-                last_close = float(closes.iloc[-1])
-                regime = {"index_symbol": index_symbol, "close": last_close,
-                          "ma200": ma200, "above_ma200": bool(last_close > ma200)}
-                print(f"[QuantService] Regime {index_symbol}: close={last_close:.1f} MA200={ma200:.1f} above={regime['above_ma200']}")
-        except Exception as e:
-            print(f"[QuantService] Regime calc failed: {e}")
-        data_pool = {"results": results, "dfs": all_dfs, "timestamp": datetime.now().isoformat(), "regime": regime}
+        if not results:
+            raise ValueError(f"Scan produced no results for {market_type} (data source may be rate-limited)")
+        data_pool = {"results": results, "dfs": all_dfs, "timestamp": datetime.now().isoformat(), "regime": regime, "is_partial": False}
         save_data_pool(market_type, data_pool)
         results_cache[market_type] = data_pool
 
@@ -697,7 +729,15 @@ async def run_market_scan(market_type: str, defense_weight: float = 0.5):
         msg = f"Scan complete. Analyzed {len(results)} stocks."
         scan_status["message"] = msg
         print(f"[QuantService] {market_type} {msg}")
+        record = _record_scan(market_type, trigger, started_at, started_mono,
+                              "success", result_count=len(results))
+        return {"ok": True, "market": market_type, "result_count": len(results),
+                "regime": regime, "scan_status": record}
     except Exception as e:
         scan_status["status"] = "error"
         scan_status["message"] = f"Scan failed: {str(e)}"
         print(f"Scan Error: {e}")
+        record = _record_scan(market_type, trigger, started_at, started_mono,
+                              "error", error=e)
+        return {"ok": False, "market": market_type, "error_type": type(e).__name__,
+                "error_message": str(e)[:300], "scan_status": record}
