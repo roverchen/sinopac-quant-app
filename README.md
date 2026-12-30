@@ -92,8 +92,9 @@ Sinopac Quant Pro 是一個強大的多市場資產篩選與自動化交易系�
 | `GET /api/diag/agent/trades?account=all&limit=50` | 近期交易紀錄（limit 1-200） |
 | `GET /api/diag/agent/params` | 分市場 TP/SL/min_score/regime 與策略帳戶 markets |
 | `GET /api/diag/agent/market/{TW\|US\|CRYPTO}?top=5` | 單一市場 pool/regime/gate/top 候選 |
+| `GET /api/diag/agent/scan-status` | 各市場掃描診斷：最後嘗試/成功/錯誤、pool 年齡、regime 是否存在 |
 
-MCP server 在 `mcp/`（stdio，工具：`get_agent_report`、`get_positions`、`get_trades`、`get_strategy_params`、`get_market`），設定見 `mcp/README.md`。Token 只從環境變數讀取，不進 repo。
+MCP server 在 `mcp/`（stdio，工具：`get_agent_report`、`get_positions`、`get_trades`、`get_strategy_params`、`get_market`、`get_scan_status`），設定見 `mcp/README.md`。Token 只從環境變數讀取，不進 repo。
 
 ### 6. 深度優化與安全
 - **Dashboard 載入優化**：透過平行加載機制與趨勢圖快取，首頁加載速度提升 300% 以上。
