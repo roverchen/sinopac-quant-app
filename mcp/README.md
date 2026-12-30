@@ -14,6 +14,7 @@ settings, or read credentials.
 | `get_trades(account="all", limit=50)` | Recent trade-log entries (limit 1-200) |
 | `get_strategy_params()` | Per-market TP/SL/min_score/regime + strategy account markets |
 | `get_market(market, top=5)` | One market: pool timestamp, regime, gate, top candidates |
+| `get_scan_status()` | Per-market last scan attempt/success/error, pool age, regime presence |
 
 ## Setup
 
