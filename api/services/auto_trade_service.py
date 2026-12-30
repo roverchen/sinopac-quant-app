@@ -27,6 +27,10 @@ def pool_needs_scan(pool, now, max_age_hours=POOL_MAX_AGE_HOURS):
     """
     if not pool or not pool.get("results"):
         return True
+    if pool.get("is_partial"):
+        # A partial pool has a fresh timestamp but incomplete results;
+        # treating it as fresh masked failed TW scans for 20h.
+        return True
     ts = pool.get("timestamp")
     if not ts:
         return True
@@ -53,7 +57,7 @@ class AutoRobot:
             # Run one consolidated daily wakeup. The wakeup flow will makeup any
             # missed US/TW/Crypto trade windows through ensure_fresh_scans().
             schedule.every().day.at(self.daily_wakeup_time).do(
-                lambda: threading.Thread(target=self.ensure_fresh_scans, daemon=True).start()
+                lambda: threading.Thread(target=lambda: self.ensure_fresh_scans(trigger="wakeup"), daemon=True).start()
             )
 
             # Periodic checks (v2.8.0: Every 1 minute to catch fast crashes / SL slippage)
@@ -65,7 +69,7 @@ class AutoRobot:
             # [v2.7.7] Delayed startup scan to avoid blocking Cloud Run health checks
             def delayed_check():
                 time.sleep(30)
-                self.ensure_fresh_scans()
+                self.ensure_fresh_scans(trigger="startup")
             
             threading.Thread(target=delayed_check, daemon=True).start()
             print("[AutoRobot] Started multi-strategy simulation engine.")
@@ -216,7 +220,7 @@ class AutoRobot:
             return self._pick_eric_candidate(results)
         return self._pick_rover_candidate(results)
 
-    def ensure_fresh_scans(self):
+    def ensure_fresh_scans(self, trigger="wakeup"):
         """Check for missing data OR missed trade windows (robust makeup logic)."""
         # [v2.7.6] Guard against concurrent scans
         if self._is_scanning:
@@ -229,10 +233,13 @@ class AutoRobot:
             self._check_and_reset_stuck_robot()
         
             now = datetime.now()
+            # Small markets first: TW full scan (1351 symbols) can run
+            # past the Cloud Run request timeout; it must not starve
+            # CRYPTO/US refreshes behind it (prod 2026-12-30).
             schedule_times = {
+                "CRYPTO": "23:15",
                 "US": "06:10",
                 "TW": "14:10",
-                "CRYPTO": "23:15",
             }
 
             for market_type, scheduled_time_str in schedule_times.items():
@@ -241,14 +248,24 @@ class AutoRobot:
                     reason = "Missing data" if not pool or not pool.get("results") else f"Stale data (>{POOL_MAX_AGE_HOURS}h)"
                     print(f"[AutoRobot] {reason} for {market_type}, triggering auto-scan before trades...")
                     self._update_status("Scanning", f"Performing {reason} scan for {market_type}...")
+                    scan_ok = True
                     try:
                         # Sync context (wakeup thread): _run_coroutine blocks
                         # until the scan finishes, so trades below see the
-                        # fresh pool incl. regime. On failure, log and trade
-                        # on the existing pool rather than skipping the day.
-                        self._run_coroutine(run_market_scan(market_type))
+                        # fresh pool incl. regime.
+                        outcome = self._run_coroutine(
+                            run_market_scan(market_type, trigger=trigger))
+                        if isinstance(outcome, dict) and not outcome.get("ok", True):
+                            scan_ok = False
                     except Exception as e:
-                        print(f"[AutoRobot] Scan failed for {market_type}, continuing with existing pool: {e}")
+                        scan_ok = False
+                        print(f"[AutoRobot] Scan failed for {market_type}: {e}")
+                    if not scan_ok or pool_needs_scan(get_cached_pool(market_type), datetime.now()):
+                        # Degraded: do not trade this market on stale inputs.
+                        # Other markets continue; scan-status records why.
+                        print(f"[AutoRobot] DEGRADED {market_type}: pool still stale after scan attempt; skipping makeup trades for this market.")
+                        self._update_status("Degraded", f"{market_type} scan failed or pool still stale; makeup trades skipped for {market_type}.")
+                        continue
 
                 h, mn = map(int, scheduled_time_str.split(":"))
                 target_today = now.replace(hour=h, minute=mn, second=0, microsecond=0)
@@ -305,7 +322,7 @@ class AutoRobot:
             pool = get_cached_pool(market_type)
             if not pool or not pool.get("results"):
                 print(f"[AutoRobot] Data missing for {market_type} trade, starting emergency scan...")
-                self._run_coroutine(run_market_scan(market_type))
+                self._run_coroutine(run_market_scan(market_type, trigger="makeup"))
                 pool = get_cached_pool(market_type)
 
             results = pool.get("results", []) if pool else []

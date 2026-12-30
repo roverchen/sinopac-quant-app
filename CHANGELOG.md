@@ -2,6 +2,15 @@
 
 ## Version 2.2 Series
 
+### v2.8.8 (2026-12-31)
+- **Scan diagnostics + stale-pool root-cause fixes**: prod 2026-12-30 wakeup refreshed US but TW/CRYPTO pools stayed >2 days old, regime null.
+  - [Fix] Market order in `ensure_fresh_scans` is now CRYPTO -> US -> TW, so the long TW full scan (1351 symbols) cannot starve small markets behind it; `cloudbuild.yaml` deploy adds `--timeout 1800` (Cloud Run default 300s could kill the wakeup request mid-TW-scan).
+  - [Fix] `run_market_scan` no longer swallows failures silently: it returns an outcome dict, empty-result scans are errors, regime is computed before the chunk loop so partial pools carry it, and `pool_needs_scan` treats partial pools as needing a scan (a fresh-timestamp partial pool previously masked failed scans for 20h).
+  - [Fix] If a market pool is still stale after the scan attempt, makeup trades for that market are skipped with a loud Degraded status instead of trading on stale inputs; other markets continue.
+  - [Backend] Persistent per-market scan status (Firestore `users/system_auto.scan_status`, in-memory fallback): last attempt/success, duration, result count, error type/message, trigger source (wakeup/startup/manual/makeup).
+  - [Backend] `GET /api/diag/agent/scan-status` (read-only agent token) and additive `scan_status` in agent-report; MCP tool `get_scan_status`.
+  - [Tests] `tests/test_scan_status.py`.
+
 ### v2.8.7 (2026-12-30)
 - [Fix] Wakeup scans stale pools before makeup trades: pool-age threshold 24h -> 20h via pure `pool_needs_scan()`. Prod 2026-12-29: previous night's pool was 23h51m old at 23:20 wakeup, old >24h check skipped the scan, trades used day-old candidates and regime stayed null. Scan failure logs and continues with existing pool. Tests: `tests/test_pool_freshness.py`.
 

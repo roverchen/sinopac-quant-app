@@ -435,6 +435,48 @@ def save_robot_status(status_dict):
         except Exception as e:
             print(f"[Storage] Failed to save robot status: {e}")
 
+# --- Scan diagnostics (v2.8.8) ---
+# Per-market last scan attempt/success/error, persisted in Firestore so
+# failures survive instance restarts and are visible via the agent API
+# without GCP log access. In-memory fallback when Firestore is absent.
+_scan_status_memory = {}
+
+def _clean_scan_record(record):
+    clean = {}
+    for k in ("market", "status", "trigger", "last_attempt_at",
+              "last_success_at", "duration_seconds", "result_count",
+              "error_type", "error_message"):
+        v = (record or {}).get(k)
+        if isinstance(v, str):
+            v = v[:300]
+        clean[k] = v
+    return clean
+
+def save_scan_status(market, record):
+    clean = _clean_scan_record({**record, "market": market})
+    _scan_status_memory[market] = clean
+    db = get_db()
+    if db:
+        try:
+            db.collection("users").document("system_auto").set(
+                {"scan_status": {market: clean}}, merge=True)
+        except Exception as e:
+            print(f"[Storage] Failed to save scan status for {market}: {e}")
+    return clean
+
+def get_scan_status():
+    db = get_db()
+    if db:
+        try:
+            doc = db.collection("users").document("system_auto").get()
+            if doc.exists:
+                stored = doc.to_dict().get("scan_status") or {}
+                if stored:
+                    return {m: _clean_scan_record(r) for m, r in stored.items()}
+        except Exception as e:
+            print(f"[Storage] Failed to load scan status: {e}")
+    return dict(_scan_status_memory)
+
 def get_robot_status():
     """Retrieve AutoRobot state."""
     db = get_db()

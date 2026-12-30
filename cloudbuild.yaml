@@ -27,6 +27,10 @@ steps:
       - '1'
       - '--max-instances'
       - '1'
+      # Wakeup scans all markets before trading; TW full scan exceeds
+      # the 300s Cloud Run default and CRYPTO/TW pools went stale.
+      - '--timeout'
+      - '1800'
 
   # 4. Clear historical local results on new deploy (v2.6.2+)
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'

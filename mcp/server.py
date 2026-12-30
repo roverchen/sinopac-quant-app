@@ -73,5 +73,12 @@ def get_market(market: str, top: int = 5) -> dict:
                 {"top": max(1, min(top, 20))})
 
 
+@mcp.tool()
+def get_scan_status() -> dict:
+    """Per-market scan diagnostics: last attempt/success/error, duration,
+    pool timestamp/age, partial flag, regime presence."""
+    return _get("/api/diag/agent/scan-status")
+
+
 if __name__ == "__main__":
     mcp.run()  # stdio transport
