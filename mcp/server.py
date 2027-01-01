@@ -80,5 +80,13 @@ def get_scan_status() -> dict:
     return _get("/api/diag/agent/scan-status")
 
 
+@mcp.tool()
+def get_trade_decisions(limit: int = 5) -> dict:
+    """Per-market recent trade decisions: candidate symbol/score, gate
+    verdict, skip reason or order result, trigger and timestamp."""
+    return _get("/api/diag/agent/trade-decisions",
+                {"limit": max(1, min(limit, 20))})
+
+
 if __name__ == "__main__":
     mcp.run()  # stdio transport
