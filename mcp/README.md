@@ -15,6 +15,7 @@ settings, or read credentials.
 | `get_strategy_params()` | Per-market TP/SL/min_score/regime + strategy account markets |
 | `get_market(market, top=5)` | One market: pool timestamp, regime, gate, top candidates |
 | `get_scan_status()` | Per-market last scan attempt/success/error, pool age, regime presence |
+| `get_trade_decisions(limit=5)` | Per-market recent trade decisions: candidate, gate, skip reason or order result |
 
 ## Setup
 

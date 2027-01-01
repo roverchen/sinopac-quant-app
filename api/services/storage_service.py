@@ -477,6 +477,60 @@ def get_scan_status():
             print(f"[Storage] Failed to load scan status: {e}")
     return dict(_scan_status_memory)
 
+
+# --- Trade-decision diagnostics (v2.8.9) ---
+# Per-market recent trade decisions (candidate/gate/skip/order), newest
+# first, capped. Explains via agent API why a market did/did not trade
+# (prod 2026-12-31: US gate passed but currency bug skipped the buy,
+# invisible outside logs). Firestore + in-memory fallback, whitelisted.
+_trade_decisions_memory = {}
+TRADE_DECISION_CAP = 20
+
+def _clean_trade_decision(record):
+    clean = {}
+    for k in ("market", "strategy_user_id", "trigger", "timestamp",
+              "outcome", "reason", "candidate_symbol", "candidate_score",
+              "gate_ok", "qty", "order_price_native", "native_currency"):
+        v = (record or {}).get(k)
+        if isinstance(v, str):
+            v = v[:300]
+        clean[k] = v
+    return clean
+
+def save_trade_decision(market, record):
+    clean = _clean_trade_decision({**record, "market": market})
+    history = [clean] + list(_trade_decisions_memory.get(market, []))
+    _trade_decisions_memory[market] = history[:TRADE_DECISION_CAP]
+    db = get_db()
+    if db:
+        try:
+            doc = db.collection("users").document("system_auto").get()
+            stored = {}
+            if doc.exists:
+                stored = doc.to_dict().get("trade_decisions") or {}
+            merged = [clean] + list(stored.get(market, []))
+            db.collection("users").document("system_auto").set(
+                {"trade_decisions": {market: merged[:TRADE_DECISION_CAP]}},
+                merge=True)
+        except Exception as e:
+            print(f"[Storage] Failed to save trade decision for {market}: {e}")
+    return clean
+
+def get_trade_decisions():
+    db = get_db()
+    if db:
+        try:
+            doc = db.collection("users").document("system_auto").get()
+            if doc.exists:
+                stored = doc.to_dict().get("trade_decisions") or {}
+                if stored:
+                    return {m: [_clean_trade_decision(r) for r in (rows or [])]
+                            for m, rows in stored.items()}
+        except Exception as e:
+            print(f"[Storage] Failed to load trade decisions: {e}")
+    return {m: list(rows) for m, rows in _trade_decisions_memory.items()}
+
+
 def get_robot_status():
     """Retrieve AutoRobot state."""
     db = get_db()

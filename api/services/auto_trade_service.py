@@ -42,6 +42,42 @@ def pool_needs_scan(pool, now, max_age_hours=POOL_MAX_AGE_HOURS):
     return age > max_age_hours * 3600
 
 
+def resolve_trade_prices(market_type, symbol, pool_entry_price,
+                         current_price_twd, usd_twd_rate):
+    """Unify candidate/current/order prices into explicit currencies.
+
+    Pool entry_price currency: US=USD, TW/CRYPTO=TWD (quant_service only
+    converts CRYPTO to TWD). get_current_price always returns TWD.
+    Comparing them directly made US divergence ~3100% and skipped every
+    US buy (prod 2026-12-31, DOW). Returns dict with TWD entry price
+    (for sizing/PnL), native order price (USD for US/USD crypto pairs,
+    TWD otherwise) and same-currency divergence (None if no live price).
+    """
+    rate = float(usd_twd_rate or 0) or 32.0
+    pool_entry_price = float(pool_entry_price or 0)
+    pool_entry_twd = pool_entry_price * rate if market_type == "US" else pool_entry_price
+    divergence = None
+    entry_price_twd = pool_entry_twd
+    if current_price_twd:
+        current_price_twd = float(current_price_twd)
+        if pool_entry_twd > 0:
+            divergence = abs(current_price_twd - pool_entry_twd) / pool_entry_twd
+        entry_price_twd = current_price_twd
+    # Native currency mirrors shioaji_service.is_usd_denominated; inlined
+    # so this pure helper stays unit-testable without broker imports.
+    sym = str(symbol or "").upper()
+    native_is_usd = market_type == "US" or (
+        market_type == "CRYPTO" and "TWD" not in sym)
+    order_price_native = entry_price_twd / rate if native_is_usd else entry_price_twd
+    return {
+        "entry_price_twd": entry_price_twd,
+        "order_price_native": order_price_native,
+        "native_currency": "USD" if native_is_usd else "TWD",
+        "divergence": divergence,
+        "usd_twd_rate": rate,
+    }
+
+
 class AutoRobot:
     def __init__(self):
         self.primary_user_id = "system_auto"
@@ -118,6 +154,31 @@ class AutoRobot:
             "heartbeat": datetime.now().isoformat()
         }
         save_robot_status(status_dict)
+
+    def _record_decision(self, market_type, strategy_user_id, trigger,
+                         outcome, reason="", candidate=None, score=None,
+                         gate_ok=None, qty=None, order_price_native=None,
+                         native_currency=None):
+        """Persist one trade decision (candidate/gate/skip/order) so the
+        agent API can explain why a market did or did not trade."""
+        try:
+            from api.services.storage_service import save_trade_decision
+            save_trade_decision(market_type, {
+                "market": market_type,
+                "strategy_user_id": strategy_user_id,
+                "trigger": trigger,
+                "timestamp": datetime.now().isoformat(),
+                "outcome": outcome,
+                "reason": str(reason or "")[:300],
+                "candidate_symbol": candidate,
+                "candidate_score": score,
+                "gate_ok": gate_ok,
+                "qty": qty,
+                "order_price_native": order_price_native,
+                "native_currency": native_currency,
+            })
+        except Exception as e:
+            print(f"[AutoRobot] Failed to record trade decision: {e}")
 
     def _notify_users(self, symbol, action, price, market, score=0, pnl_pct=None, pnl_amount=None):
         """Send email notifications to all subscribed users."""
@@ -287,7 +348,7 @@ class AutoRobot:
                             f"{strategy['short_label']} makeup trade for {market_type} "
                             f"({last_expected.strftime('%m-%d %H:%M')})",
                         )
-                        self.perform_daily_trade(market_type, strategy_user_id=user_id)
+                        self.perform_daily_trade(market_type, strategy_user_id=user_id, trigger=trigger)
                     else:
                         print(f"[AutoRobot] {user_id}/{market_type} is up to date (Last trade: {last_trade}).")
 
@@ -298,11 +359,13 @@ class AutoRobot:
         finally:
             self._is_scanning = False
 
-    def perform_daily_trade(self, market_type, strategy_user_id=None):
+    def perform_daily_trade(self, market_type, strategy_user_id=None, trigger="makeup"):
         strategy_user_id = strategy_user_id or self.primary_user_id
         strategy = get_strategy_account(strategy_user_id)
         if not strategy or not supports_market(strategy_user_id, market_type):
             print(f"[AutoRobot] Strategy {strategy_user_id} does not support market {market_type}.")
+            self._record_decision(market_type, strategy_user_id, trigger,
+                                  "skipped", "strategy does not support market")
             return
 
         print(f"[AutoRobot] Running {strategy['short_label']} daily trade for {market_type}...")
@@ -314,6 +377,8 @@ class AutoRobot:
                 f"[AutoRobot] Skipping trade for {strategy_user_id}/{market_type} - "
                 "lock already held by another Cloud Run instance."
             )
+            self._record_decision(market_type, strategy_user_id, trigger,
+                                  "skipped", "daily lock held by another instance")
             return
 
         self._update_status("Trading", f"Analyzing {market_type} for {strategy['short_label']} opportunities...")
@@ -328,6 +393,8 @@ class AutoRobot:
             results = pool.get("results", []) if pool else []
             if not results:
                 print(f"[AutoRobot] No results found for {market_type} after emergency scan.")
+                self._record_decision(market_type, strategy_user_id, trigger,
+                                      "skipped", "no scan results")
                 return
 
             try:
@@ -342,6 +409,8 @@ class AutoRobot:
             candidate = self._select_trade_candidate(strategy["strategy_key"], market_type, results)
             if not candidate:
                 print(f"[AutoRobot] No qualified candidate for {strategy_user_id}/{market_type}.")
+                self._record_decision(market_type, strategy_user_id, trigger,
+                                      "skipped", "no qualified candidate")
                 return
 
             symbol = getattr(candidate, "symbol", candidate.get("symbol", "") if isinstance(candidate, dict) else "")
@@ -359,6 +428,9 @@ class AutoRobot:
                 msg = f"Skipping {symbol}: {gate_reason}"
                 print(f"[AutoRobot] {msg}")
                 self._update_status("Idle", msg)
+                self._record_decision(market_type, strategy_user_id, trigger,
+                                      "skipped", gate_reason, candidate=symbol,
+                                      score=score, gate_ok=False)
                 return
             if "unavailable" in gate_reason:
                 print(f"[AutoRobot] Warning: {gate_reason} ({market_type})")
@@ -369,15 +441,21 @@ class AutoRobot:
             )
             print(f"[AutoRobot] {log_msg}")
 
-            current_price = ShioajiService.get_current_price(symbol, market_type)
-            if current_price:
-                diff = abs(current_price - entry_price) / entry_price
-                if diff > 0.03:
-                    msg = f"Skipping {symbol}: Price Divergence too high ({diff * 100:.1f}% > 3%)"
-                    print(f"[AutoRobot] {msg}")
-                    self._update_status("Idle", msg)
-                    return
-                entry_price = current_price
+            current_price_twd = ShioajiService.get_current_price(symbol, market_type)
+            from api.services.trade_engine import engine
+            prices = resolve_trade_prices(
+                market_type, symbol, entry_price, current_price_twd,
+                engine._get_cached_exchange_rate())
+            if prices["divergence"] is not None and prices["divergence"] > 0.03:
+                msg = (f"Skipping {symbol}: Price Divergence too high "
+                       f"({prices['divergence'] * 100:.1f}% > 3%)")
+                print(f"[AutoRobot] {msg}")
+                self._update_status("Idle", msg)
+                self._record_decision(market_type, strategy_user_id, trigger,
+                                      "skipped", msg, candidate=symbol,
+                                      score=score, gate_ok=True)
+                return
+            entry_price_twd = prices["entry_price_twd"]
 
             self._update_status("Trading", log_msg)
 
@@ -387,9 +465,7 @@ class AutoRobot:
             from api.services.strategy_accounts import get_market_params
             sip_amount = sip_amount * get_market_params(market_type).get("sip_multiplier", 1.0)
 
-            price_twd = entry_price
-
-            qty = sip_amount / price_twd
+            qty = sip_amount / entry_price_twd
             if market_type == "TW":
                 qty = int(qty)
             elif market_type == "US":
@@ -401,52 +477,63 @@ class AutoRobot:
                 msg = f"Skipping {symbol}: Calculated quantity {qty} is too low for amount {sip_amount}"
                 print(f"[AutoRobot] {msg}")
                 self._update_status("Idle", msg)
+                self._record_decision(market_type, strategy_user_id, trigger,
+                                      "skipped", msg, candidate=symbol,
+                                      score=score, gate_ok=True, qty=qty)
                 return
 
-            # [v2.7.9] Convert order price to native currency if it is USD-denominated
-            from api.services.shioaji_service import is_usd_denominated
-            order_price = entry_price
-            if is_usd_denominated(symbol, market_type):
-                from api.services.trade_engine import engine
-                rate = engine._get_cached_exchange_rate()
-                order_price = entry_price / rate
+            order_price_native = prices["order_price_native"]
 
             res = ShioajiService.place_order(
                 strategy_user_id,
                 symbol,
                 qty,
-                order_price,
+                order_price_native,
                 action="Buy",
                 is_simulation=True,
                 name=name,
             )
             if isinstance(res, dict) and "error" in res:
                 self._update_status("Error", f"Order failed for {symbol}: {res['error']}")
+                self._record_decision(market_type, strategy_user_id, trigger,
+                                      "order_error", str(res["error"]),
+                                      candidate=symbol, score=score,
+                                      gate_ok=True, qty=qty,
+                                      order_price_native=order_price_native,
+                                      native_currency=prices["native_currency"])
                 return
             trade_placed = True
+            self._record_decision(market_type, strategy_user_id, trigger,
+                                  "order_placed", gate_reason,
+                                  candidate=symbol, score=score,
+                                  gate_ok=True, qty=qty,
+                                  order_price_native=order_price_native,
+                                  native_currency=prices["native_currency"])
 
             self._update_status(
                 "Idle",
-                f"{strategy['short_label']} placed order for {symbol} ({qty} units) @ {entry_price}",
+                f"{strategy['short_label']} placed order for {symbol} ({qty} units) @ {entry_price_twd} TWD",
             )
             print(
                 f"[AutoRobot] {strategy['short_label']} simulation trade CREATED for "
-                f"{symbol} at {entry_price} (Qty: {qty})."
+                f"{symbol} at {entry_price_twd} TWD (Qty: {qty})."
             )
 
             if strategy.get("send_notifications"):
-                self._notify_users(symbol, "Buy", entry_price, market_type, score)
+                self._notify_users(symbol, "Buy", entry_price_twd, market_type, score)
 
             if strategy.get("mirror_followers"):
-                self._execute_mirror_buys(symbol, entry_price, market_type, name, value_score, pullback_score)
+                self._execute_mirror_buys(symbol, entry_price_twd, market_type, name, value_score, pullback_score)
 
         except Exception as e:
             print(f"[AutoRobot] Trade Error for {strategy_user_id}/{market_type}: {e}")
+            self._record_decision(market_type, strategy_user_id, trigger,
+                                  "error", f"{type(e).__name__}: {e}")
         finally:
             if not trade_placed:
                 release_daily_trade_lock(market_type, lock_time, user_id=strategy_user_id)
 
-    def _execute_mirror_buys(self, symbol, entry_price, market_type, name, value_score=0, pullback_score=0):
+    def _execute_mirror_buys(self, symbol, entry_price_twd, market_type, name, value_score=0, pullback_score=0):
         """Execute mirror trades for all authorized followers based on their weights and balances."""
         from api.services.storage_service import get_all_users_with_auto_trade, get_user_credentials, get_user_settings
 
@@ -479,9 +566,7 @@ class AutoRobot:
                     print(f"[AutoRobot] SIP value {order_value} exceeds limit {max_limit} for {uid}. Capping.")
                     order_value = max_limit
 
-                price_twd = entry_price
-
-                qty = order_value / price_twd
+                qty = order_value / entry_price_twd
                 if market_type == "TW":
                     qty = int(qty)
                 elif market_type == "US":
@@ -494,18 +579,18 @@ class AutoRobot:
 
                 # [v2.7.9] Convert order price to native currency if it is USD-denominated
                 from api.services.shioaji_service import is_usd_denominated
-                order_price = entry_price
+                order_price_native = entry_price_twd
                 if is_usd_denominated(symbol, market_type):
                     from api.services.trade_engine import engine
                     rate = engine._get_cached_exchange_rate()
-                    order_price = entry_price / rate
+                    order_price_native = entry_price_twd / rate
 
-                print(f"[AutoRobot] Mirror trading for {uid}: {symbol} x {qty} (@{order_price} native)")
+                print(f"[AutoRobot] Mirror trading for {uid}: {symbol} x {qty} (@{order_price_native} native)")
                 mirror_res = ShioajiService.place_order(
                     uid,
                     symbol,
                     qty,
-                    order_price,
+                    order_price_native,
                     action="Buy",
                     is_simulation=is_simulation,
                     name=name,

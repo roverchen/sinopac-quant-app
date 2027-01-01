@@ -2,6 +2,13 @@
 
 ## Version 2.2 Series
 
+### v2.8.9 (2027-01-01)
+- **US currency bug + trade-decision diagnostics**: prod 2026-12-31 US gate passed (DOW 73.9 >= 65) but no order placed.
+  - [Fix] Pool US entry_price is USD while get_current_price returns TWD; divergence check compared TWD vs USD (~3100% > 3%), skipping every US buy when live price fetch succeeded. Prices now unified via `resolve_trade_prices()` with explicit currency: same-currency divergence, qty from TWD budget / TWD price (was inflated ~32x), native order price USD for US (was divided by rate twice). TW/CRYPTO paths unchanged; mirror buys swept.
+  - [Backend] Persistent per-market trade decisions (Firestore `users/system_auto.trade_decisions`, cap 20/market, in-memory fallback, field whitelist): candidate symbol/score, gate verdict, skip reason or order result, trigger, timestamp.
+  - [Backend] `GET /api/diag/agent/trade-decisions` (read-only agent token), latest decision per market in agent-report; MCP tool `get_trade_decisions`.
+  - [Tests] `tests/test_trade_currency.py` (US divergence/qty/order price, TW/CRYPTO unchanged, decision recording, endpoint auth).
+
 ### v2.8.8 (2026-12-31)
 - **Scan diagnostics + stale-pool root-cause fixes**: prod 2026-12-30 wakeup refreshed US but TW/CRYPTO pools stayed >2 days old, regime null.
   - [Fix] Market order in `ensure_fresh_scans` is now CRYPTO -> US -> TW, so the long TW full scan (1351 symbols) cannot starve small markets behind it; `cloudbuild.yaml` deploy adds `--timeout 1800` (Cloud Run default 300s could kill the wakeup request mid-TW-scan).

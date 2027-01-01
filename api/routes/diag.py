@@ -61,7 +61,7 @@ async def trigger_auto_trade(market: str = "TW", strategy_user_id: str = "system
     import threading
     
     # Run in background to not block API
-    threading.Thread(target=robot.perform_daily_trade, kwargs={"market_type": market, "strategy_user_id": strategy_user_id}, daemon=True).start()
+    threading.Thread(target=robot.perform_daily_trade, kwargs={"market_type": market, "strategy_user_id": strategy_user_id, "trigger": "manual"}, daemon=True).start()
     
     return {
         "status": "triggered",
@@ -223,6 +223,25 @@ async def agent_scan_status(x_agent_token: str = Header(default="")):
             "scan_status": _collect_scan_status()}
 
 
+
+def _collect_trade_decisions(limit: int = 5) -> dict:
+    from api.services.storage_service import get_trade_decisions
+    try:
+        stored = get_trade_decisions() or {}
+    except Exception:
+        stored = {}
+    return {m: list(stored.get(m, []))[:limit] for m in AGENT_MARKETS}
+
+
+@router.get("/agent/trade-decisions")
+async def agent_trade_decisions(limit: int = 5, x_agent_token: str = Header(default="")):
+    """Per-market recent trade decisions: candidate, gate, skip/order."""
+    _require_agent_token(x_agent_token)
+    limit = max(1, min(limit, 20))
+    return {"generated_at": datetime.now().isoformat(),
+            "trade_decisions": _collect_trade_decisions(limit)}
+
+
 @router.get("/agent-report")
 async def agent_report(top: int = 5, x_agent_token: str = Header(default="")):
     """Read-only report for the owner's agent: top candidates per market,
@@ -234,6 +253,7 @@ async def agent_report(top: int = 5, x_agent_token: str = Header(default="")):
             "robot_status": get_robot_status(),
             "markets": {m: _market_view(m, top) for m in AGENT_MARKETS},
             "scan_status": _collect_scan_status(),
+            "trade_decisions": _collect_trade_decisions(1),
             "positions": {uid: _positions(uid) for uid in AGENT_ACCOUNTS}}
 
 
